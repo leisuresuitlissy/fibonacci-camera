@@ -698,7 +698,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         setActive(doubleBtn, doubleIcon, double)
         doubleBtn.contentDescription = if (double) "Double exposure on" else "Double exposure off"
         doubleLabel.setTextColor(if (double) T.AMBER else T.IVORY)
-        doubleLabel.text = if (!double) "Double exposure" else if (firstUri == null) "Exposure 1 of 2" else "Exposure 2 of 2"
+        doubleLabel.text = if (!double) "Double exposure" else if (firstUri == null) "1 of 2" else "2 of 2"
     }
 
     /** Every tap opens the options (blend, strength, first frame, turn off); from off, it turns double exposure on first. */
