@@ -596,7 +596,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             setOnLongClickListener { pickFromLibrary(); true }
         }
         bar.addView(thumb, lp(dpi(44f), dpi(44f)))
-        val importBtn = roundIcon(R.drawable.ic_gallery, 44f, "Crooked Light gallery") {
+        val importBtn = roundIcon(R.drawable.ic_import, 44f, "Crooked Light gallery") {
             if (double && firstUri == null) pickFirst.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) else openGallery()
         }
         bar.addView(importBtn)
