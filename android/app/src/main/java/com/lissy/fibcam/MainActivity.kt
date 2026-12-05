@@ -416,9 +416,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         layoutParams = lp(dpi(size), dpi(size))
     }
 
-    /** Header button states (Figma Toggle button): Carbon; active adds a 1dp Amber ring and an Amber icon. */
+    /** Header button states, as Follow guide: Carbon with a 1dp Ivory ring; active turns the ring and icon Amber. */
     private fun setActive(v: View, icon: ImageView?, on: Boolean) {
-        (v.background as GradientDrawable).setStroke(if (on) dpi(1f).coerceAtLeast(1) else 0, T.AMBER)
+        (v.background as GradientDrawable).setStroke(dpi(1f).coerceAtLeast(1), if (on) T.AMBER else T.IVORY)
         icon?.setColorFilter(if (on) T.AMBER else T.IVORY)
     }
 
