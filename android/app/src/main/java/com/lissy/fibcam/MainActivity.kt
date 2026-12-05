@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private var imageCapture: ImageCapture? = null
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val saveExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val viewerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val tracker = Tracker()
     private var trackState: Tracker.State? = null
     private var aligned = false
@@ -218,7 +219,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     /** Android's own "allow Crooked Light to delete this?" prompt, for photos the app no longer owns. */
     private val askDelete = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == RESULT_OK) afterDelete() else Toast.makeText(this, "Photo kept", Toast.LENGTH_SHORT).show()
+        if (r.resultCode == RESULT_OK) afterDelete() else { deleting = null; Toast.makeText(this, "Photo kept", Toast.LENGTH_SHORT).show() }
     }
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -351,7 +352,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     override fun onDestroy() {
         super.onDestroy()
-        analysisExecutor.shutdown(); saveExecutor.shutdown()
+        analysisExecutor.shutdown(); saveExecutor.shutdown(); viewerExecutor.shutdown()
     }
 
     private fun save() {
@@ -1966,16 +1967,69 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun shownPhoto(): Uri? = prefs.getString("thumbUri", null)?.let { Uri.parse(it) } ?: lastUri
 
     // =========================================================== the last photo
+    /** A shot in the viewer: the photo shown, what Edit opens, what Delete removes. */
+    private class Capture(val shown: Uri, val edit: Uri, val delete: List<Uri>, val listed: Boolean = true)
+    private var captures: List<Capture> = emptyList()
+    private var pager: PhotoPager? = null
+    private var viewerOpening = false
+    private var deleting: Capture? = null
+
+    /**
+     * Every shot this app has taken and still owns, newest first: the photo folder as MediaStore lists it to
+     * the app, which (with no storage permission) is exactly the photos the app saved itself.
+     */
+    private fun loadCaptures(): List<Capture> {
+        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val files = ArrayList<Shots.File>()
+        runCatching {
+            contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'FIB%'",
+                arrayOf("$PHOTO_DIR/", PHOTO_DIR), null)?.use { c ->
+                while (c.moveToNext()) files.add(Shots.File(c.getLong(0), c.getString(1) ?: continue))
+            }
+        }
+        // the editor remembers each photo's Look and crop under the address the photo was saved with; reuse
+        // that exact address where the app has one, so an older shot reopens in Edit as it was left
+        val saved = HashMap<Long, Uri>()
+        for ((k, v) in prefs.all) {
+            val s = when { k.startsWith("art:") || k.startsWith("crop:") || k.startsWith("dbl:") -> k.substringAfter(':')
+                k == "lastUri" || k == "thumbUri" -> v as? String; else -> null } ?: continue
+            if (!s.startsWith("content://media/")) continue
+            val uri = Uri.parse(s)
+            runCatching { android.content.ContentUris.parseId(uri) }.getOrNull()?.let { saved[it] = uri }
+        }
+        fun u(id: Long) = saved[id] ?: android.content.ContentUris.withAppendedId(base, id)
+        return Shots.group(files).map { s -> Capture(u(s.shown), u(s.editTarget), s.deleteTargets.map(::u)) }
+    }
+
+    private fun sameMedia(a: Uri?, b: Uri?): Boolean =
+        a != null && b != null && (a == b || runCatching { android.content.ContentUris.parseId(a) == android.content.ContentUris.parseId(b) }.getOrDefault(false))
+
     /**
      * Tapping the last-photo thumbnail: the photo full screen with Share, Edit and Delete. Every shot is
-     * already saved when you take it; this is just what to do with it next.
+     * already saved when you take it; this is just what to do with it next. Swipe sideways for the shots
+     * before it (and back again).
      */
     private fun openViewer() {
-        val uri = shownPhoto() ?: return
-        if (viewerView != null) return
+        val tapped = shownPhoto() ?: return
+        if (viewerView != null || viewerOpening) return
+        viewerOpening = true
+        viewerExecutor.execute {
+            val found = loadCaptures()
+            runOnUiThread { viewerOpening = false; showViewer(tapped, found) }
+        }
+    }
+
+    private fun showViewer(tapped: Uri, found: List<Capture>) {
+        if (viewerView != null || isFinishing) return
+        var at = found.indexOfFirst { c -> sameMedia(c.shown, tapped) || c.delete.any { sameMedia(it, tapped) } }
+        // a photo the app no longer owns (from before a reinstall) still opens, as it always did
+        captures = if (at >= 0) found else listOf(Capture(tapped, lastUri ?: tapped, listOfNotNull(tapped, lastUri).distinct(), listed = false)) + found
+        if (at < 0) at = 0
         val page = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); isClickable = true }
-        val img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "Your last photo" }
-        page.addView(img, lp(match, match).apply { topMargin = insetTop + dpi(56f); bottomMargin = insetBottom + dpi(88f) })
+        val pages = PhotoPager(this)
+        pages.bind = { v, i -> loadViewerPhoto(v, i) }
+        page.addView(pages, lp(match, match).apply { topMargin = insetTop + dpi(56f); bottomMargin = insetBottom + dpi(88f) })
         page.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_back); scaleType = ImageView.ScaleType.CENTER; contentDescription = "Back to camera"
             setOnClickListener { closeViewer() }
@@ -1987,56 +2041,102 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             addView(text(name, 12f, T.IVORY, T.medium), LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dpi(6f) })
             setOnClickListener { act() }
         }
-        bar.addView(action(R.drawable.ic_share, "Share") { sharePhoto(uri) }, LinearLayout.LayoutParams(0, match, 1f))
-        bar.addView(action(R.drawable.ic_edit, "Edit") { closeViewer(); lastUri?.let { openCrop(it) } ?: openCrop(uri) }, LinearLayout.LayoutParams(0, match, 1f))
-        bar.addView(action(R.drawable.ic_delete, "Delete") { confirmDelete() }, LinearLayout.LayoutParams(0, match, 1f))
+        // the toolbar always acts on the photo on screen
+        bar.addView(action(R.drawable.ic_share, "Share") { onScreen()?.let { sharePhoto(it.shown) } }, LinearLayout.LayoutParams(0, match, 1f))
+        bar.addView(action(R.drawable.ic_edit, "Edit") { onScreen()?.let { c -> closeViewer(); openCrop(c.edit) } }, LinearLayout.LayoutParams(0, match, 1f))
+        bar.addView(action(R.drawable.ic_delete, "Delete") { onScreen()?.let { confirmDelete(it) } }, LinearLayout.LayoutParams(0, match, 1f))
         page.addView(bar, lp(match, insetBottom + dpi(88f), Gravity.BOTTOM).also { bar.setPadding(0, 0, 0, insetBottom) })
         root.addView(page, lp(match, match))
         viewerView = page
+        pager = pages
+        pages.setPages(captures.size, at)
+    }
+
+    private fun onScreen(): Capture? = pager?.let { captures.getOrNull(it.index) }
+
+    private fun loadViewerPhoto(v: ImageView, i: Int) {
+        val c = captures.getOrNull(i) ?: return
+        v.tag = c.shown; v.setImageDrawable(null)
         val target = resources.displayMetrics.widthPixels
-        saveExecutor.execute {
+        viewerExecutor.execute {
             val b = runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { dec, info, _ ->
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, c.shown)) { dec, info, _ ->
                     val sz = info.size; val k = target.toFloat() / maxOf(1, minOf(sz.width, sz.height))
                     if (k < 1f) dec.setTargetSize((sz.width * k).roundToInt().coerceAtLeast(1), (sz.height * k).roundToInt().coerceAtLeast(1))
                 }
             }.getOrNull()
-            runOnUiThread { if (b != null) img.setImageBitmap(b) else { closeViewer(); Toast.makeText(this, "That photo isn't there any more.", Toast.LENGTH_SHORT).show(); clearLast() } }
+            runOnUiThread {
+                if (v.tag != c.shown || viewerView == null) return@runOnUiThread
+                if (b != null) v.setImageBitmap(b)
+                else if (!c.listed) {
+                    // the photo was deleted elsewhere: as before, back to the camera; the thumbnail moves to the latest shot left
+                    closeViewer(); Toast.makeText(this, "That photo isn't there any more.", Toast.LENGTH_SHORT).show()
+                    viewerExecutor.execute { val left = loadCaptures(); runOnUiThread { showLatest(left) } }
+                }
+            }
         }
     }
 
-    private fun closeViewer() { viewerView?.let { root.removeView(it) }; viewerView = null }
+    private fun closeViewer() { viewerView?.let { root.removeView(it) }; viewerView = null; pager = null; captures = emptyList() }
 
     private fun sharePhoto(uri: Uri) {
         val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, null))
     }
 
-    /** The photo and, if a Look was applied, its unfiltered original go together. */
-    private fun shotUris(): List<Uri> = listOfNotNull(shownPhoto(), lastUri).distinct()
-
-    private fun confirmDelete() {
-        val both = shotUris().size > 1
+    private fun confirmDelete(c: Capture) {
+        val both = c.delete.size > 1
         sheet { box, dlg ->
             box.addView(label("Delete this photo?", 17f, cText, T.semibold))
             box.addView(label(if (both) "It's removed from your gallery, along with its unfiltered original." else "It's removed from your gallery.", 13f, cMuted).apply { setPadding(0, dpi(8f), 0, dpi(16f)) })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(sheetButton("Cancel", false) { dlg.dismiss() }, LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dpi(10f) })
-            row.addView(sheetButton("Delete", true) { dlg.dismiss(); deleteShot() }, LinearLayout.LayoutParams(0, wrap, 1f))
+            row.addView(sheetButton("Delete", true) { dlg.dismiss(); deleteShot(c) }, LinearLayout.LayoutParams(0, wrap, 1f))
             box.addView(row)
         }
     }
 
-    private fun deleteShot() {
+    private fun deleteShot(c: Capture) {
+        deleting = c
         val left = ArrayList<Uri>()
-        for (u in shotUris()) try { contentResolver.delete(u, null, null) } catch (e: SecurityException) { left.add(u) }
+        for (u in c.delete) try { contentResolver.delete(u, null, null) } catch (e: SecurityException) { left.add(u) }
         if (left.isNotEmpty() && Build.VERSION.SDK_INT >= 30) {
             // photos from before a reinstall belong to the gallery, not the app: Android asks you first
             askDelete.launch(androidx.activity.result.IntentSenderRequest.Builder(MediaStore.createDeleteRequest(contentResolver, left).intentSender).build())
         } else afterDelete()
     }
 
-    private fun afterDelete() { clearLast(); closeViewer(); Toast.makeText(this, "Photo deleted", Toast.LENGTH_SHORT).show() }
+    /**
+     * After a delete: the next older shot, or the next newer one if that was the oldest; back to the camera
+     * once there are none. The thumbnail follows the latest shot left.
+     */
+    private fun afterDelete() {
+        val gone = deleting
+        deleting = null
+        if (gone != null) { val e = prefs.edit(); for (u in gone.delete) e.remove("art:$u"); e.apply() }
+        val wasLatest = gone == null || sameMedia(gone.shown, shownPhoto())   // null: the screen was rebuilt while Android asked
+        val at = pager?.index ?: 0
+        Toast.makeText(this, "Photo deleted", Toast.LENGTH_SHORT).show()
+        viewerExecutor.execute {
+            val left = loadCaptures()
+            runOnUiThread {
+                if (wasLatest) showLatest(left)
+                if (viewerView == null) return@runOnUiThread
+                if (left.isEmpty()) { closeViewer(); return@runOnUiThread }
+                captures = left
+                pager?.setPages(left.size, min(at, left.size - 1))
+            }
+        }
+    }
+
+    /** Points the camera thumbnail (and Edit's last shot) at the newest shot in [left], or clears it. */
+    private fun showLatest(left: List<Capture>) {
+        val newest = left.firstOrNull()
+        if (newest == null) { clearLast(); return }
+        lastUri = newest.edit
+        prefs.edit().putString("lastUri", newest.edit.toString()).putString("thumbUri", newest.shown.toString()).apply()
+        loadThumb()
+    }
 
     private fun clearLast() {
         lastUri?.let { prefs.edit().remove("art:$it").apply() }
