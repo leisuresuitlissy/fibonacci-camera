@@ -95,7 +95,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private lateinit var nice: TextView
     private lateinit var exposureTag: TextView
     private lateinit var header: FrameLayout
-    private lateinit var coachBtn: TextView
     private lateinit var doubleBtn: ImageView
     private lateinit var flashBtn: FrameLayout
     private lateinit var flashIcon: ImageView
@@ -272,7 +271,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
         overlay.squareGuide = art == ArtMode.HOLGA
         overlay.guideOpacity = guideOpacity
-        applyGuide(); applyArtUi(); applyLayer(); syncCoachBtn(); syncFlashBtn(); syncDoubleBtn()
+        applyGuide(); applyArtUi(); applyLayer(); syncFlashBtn(); syncDoubleBtn()
         firstUri?.let { if (double) loadFirst(it) }
         loadThumb()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -451,24 +450,12 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             setPadding(dpi(14f), dpi(8f), dpi(14f), dpi(8f)); visibility = View.GONE
             background = pill(T.alpha(T.CARBON, 0.85f), dp(16f), T.AMBER, dpi(1f))
         }
-        hudStack.addView(nice, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dpi(8f) })
         root.addView(hudStack, lp(0, 0))
 
-        // header (Figma Camera / Header): Coach on the left; Double exposure and Flash on the right
+        // header (Figma Camera / Header): Double exposure on the left (Coach lives in Settings); Flash on the right
         header = FrameLayout(this)
-        coachBtn = text("Coach", 11f, T.IVORY, T.medium, caps = true).apply {
-            gravity = Gravity.CENTER; setPadding(dpi(12f), 0, dpi(12f), 0)
-            background = pill(T.CARBON, dp(16f))
-            contentDescription = "Coach"
-            setOnClickListener {
-                coach = !coach
-                if (coach) hintUntil = SystemClock.uptimeMillis() + 4000
-                save(); syncCoachBtn(); updateHud(); this@MainActivity.overlay.invalidate()
-            }
-        }
-        header.addView(coachBtn, lp(wrap, dpi(32f), Gravity.START or Gravity.CENTER_VERTICAL))
         doubleBtn = roundIcon(R.drawable.ic_double, 34f, "Double exposure") { onDoubleBtn() }
-        header.addView(doubleBtn, lp(dpi(34f), dpi(34f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dpi(48f) })
+        header.addView(doubleBtn, lp(dpi(34f), dpi(34f), Gravity.START or Gravity.CENTER_VERTICAL))
         flashBtn = FrameLayout(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(T.CARBON) }
             setOnClickListener { cycleFlash() }
@@ -479,6 +466,10 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         flashBtn.addView(flashAuto, lp(wrap, wrap, Gravity.BOTTOM or Gravity.END).apply { rightMargin = dpi(6f); bottomMargin = dpi(5f) })
         header.addView(flashBtn, lp(dpi(32f), dpi(32f), Gravity.END or Gravity.CENTER_VERTICAL))
         root.addView(header, lp(0, 0))
+        // "Nice" keeps its centred x; its vertical centre follows the flash button's, wherever the header lands
+        root.addView(nice, lp(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        val keepNiceLevel = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignNiceWithFlash() }
+        nice.addOnLayoutChangeListener(keepNiceLevel); header.addOnLayoutChangeListener(keepNiceLevel); flashBtn.addOnLayoutChangeListener(keepNiceLevel)
 
         // zoom (Figma Camera / Zoom), over the bottom of the viewfinder
         zoomRow = LinearLayout(this).apply {
@@ -768,10 +759,11 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         syncDoubleBtn(); applyGhost()
     }
 
-    private fun syncCoachBtn() {
-        coachBtn.background = pill(T.CARBON, dp(16f), if (coach) T.AMBER else null, dpi(1f))
-        coachBtn.setTextColor(if (coach) T.AMBER else T.IVORY)
-        coachBtn.contentDescription = if (coach) "Coach on" else "Coach off"
+    /** Puts the vertical centre of "Nice" on the vertical centre of the flash button. */
+    private fun alignNiceWithFlash() {
+        if (nice.height == 0 || flashBtn.height == 0) return
+        val flashMid = header.top + flashBtn.top + flashBtn.height / 2f
+        nice.translationY = flashMid - nice.height / 2f - nice.top
     }
 
     private fun flashLabel(): String = when {
@@ -1119,6 +1111,12 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         cam.addView(switchRow("Remember my settings", "Restore the last Look, guide and exposure value.", remember) { v, _ -> remember = v; save() })
         cam.addView(View(this).apply { setBackgroundColor(T.alpha(T.CARBON, 0.7f)) }, LinearLayout.LayoutParams(dpi(320f), dpi(1f)))
         cam.addView(switchRow("Haptic feedback", "Use subtle vibrations when adjusting controls.", Haptics.enabled) { v, sw -> Haptics.enabled = v; save(); if (v) Haptics.confirm(sw) })
+        cam.addView(View(this).apply { setBackgroundColor(T.alpha(T.CARBON, 0.7f)) }, LinearLayout.LayoutParams(dpi(320f), dpi(1f)))
+        cam.addView(switchRow("Coach", "Tap your subject and get directions to line it up with the guide.", coach) { v, _ ->
+            coach = v
+            if (coach) hintUntil = SystemClock.uptimeMillis() + 4000
+            save(); updateHud(); this@MainActivity.overlay.invalidate()
+        })
 
         val g = section(body, "Composition guides")
         val gBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(16f), dpi(16f), dpi(16f), dpi(16f)) }
