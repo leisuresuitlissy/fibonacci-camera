@@ -203,6 +203,29 @@ float3 leakColour(float style, float along, float depth, float pick) {
     float3 b = pick < 0.5 ? neut : float3(1.0, 0.62, 0.20);
     return mix(a, b, along * 0.6);
 }
+// How skin-coloured a pixel is, from its own colour (no face detection): red over blue in Cr/Cb, pinkish or
+// with real colour (so a pale pink cheek counts and a cream wall doesn't), not too saturated for its brightness
+// (a deep red wall, terracotta or an orange suit stay out) and away from deep shadow.
+float skinW(float3 c) {
+    float y = luma(c);
+    float cr = (c.r - y) * 0.713;
+    float cb = (c.b - y) * 0.564;
+    float hi = max(c.r, max(c.g, c.b));
+    float sr = (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.001);
+    float tint = max(smoothstep(0.02, 0.045, cr + 0.8 * cb), smoothstep(0.075, 0.10, length(float2(cr, cb))));
+    return tint * (1.0 - smoothstep(0.17, 0.20, cr)) * smoothstep(-0.24, -0.19, cb) * (1.0 - smoothstep(0.03, 0.06, cb)) *
+           smoothstep(0.06, 0.16, y) * (1.0 - smoothstep(0.58, 0.68, sr));
+}
+// Skin keeps the print's tone but most of its own colour. The per-channel curve multiplies colour by its
+// slope, so mid-tone skin swings to burnt orange while a brighter cheek bleaches, and the two sides of a face
+// drift apart. Here skin takes the curve's brightness and the original's colour raised by one steady amount
+// [g], so a flush stays a flush and both cheeks keep their relationship.
+float3 skinKeep(float3 c0, float3 c, float g) {
+    float w = skinW(c0) * 0.8;
+    if (w < 0.001) return c;
+    float3 keep = luma(c) + (c0 - luma(c0)) * g;
+    return mix(c, keep, w);
+}
 half4 main(float2 p) {
     float4 o = px(p);
     if (!inFrame(p)) return half4(o);
@@ -228,11 +251,13 @@ half4 main(float2 p) {
         c.b = mix(c.b, blurAt(p - cd * ca, rr).b, 0.5);
     }
     // The toy-camera print: punchy midtones without clipping, cyan-green shadows, warm yellowish highlights.
+    float3 c0 = c;
     c = tcurve3(c, 1.0 + 2.6 * a);
     float l = luma(c);
     c += (float3(-0.06, 0.035, 0.085) * (1.0 - l) * (1.0 - l) + float3(0.08, 0.045, -0.08) * l * l) * a * 1.25;
     // Saturation (p4): 50% sits just under the original (the curve already adds punch); 0 muted, 100% rich.
     c = satur(c, 1.0 + (0.45 + p4 - 1.0) * a);
+    c = skinKeep(c0, c, (1.0 + 0.2 * a) * (1.0 + (0.45 + p4 - 1.0) * a));   // a little richer, and the Saturation slider
     // Imperfect exposure: a hot centre and uneven density across the frame.
     c *= (1.0 + 0.14 * a * (1.0 - smoothstep(0.0, 0.8, edge))) * (1.0 + (vnoise(sq * 2.2 + seed * 1.7) - 0.5) * 0.16 * a);
     // The lens barely covers the frame: an irregular fall-off on top of the round Vignette (and tied to it,
