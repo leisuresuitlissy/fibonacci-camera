@@ -762,13 +762,14 @@ class CropActivity : ComponentActivity() {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, "${name}_${tag}_" + SimpleDateFormat("HHmmss", Locale.US).format(Date()) + ".jpg")
                     put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Fibonacci Camera")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, MainActivity.PHOTO_DIR)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                     if (taken != null) put(MediaStore.Images.Media.DATE_TAKEN, taken)   // sorts next to the original
                 }
                 val dest = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("no destination")
                 contentResolver.openOutputStream(dest).use { os -> out.compress(Bitmap.CompressFormat.JPEG, 95, os!!) }
                 copyExif(dest)
+                XmpFile.tag(contentResolver, dest, exportTags(r))
                 contentResolver.update(dest, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 out.recycle()
                 "$ow × $oh"
@@ -805,6 +806,25 @@ class CropActivity : ComponentActivity() {
             to.setAttribute(ExifInterface.TAG_SOFTWARE, "Crooked Light · Edit a copy")
             to.saveAttributes()
         }
+    }
+
+    /**
+     * The source's capture fields carried over as they are (a photo without them stays without), plus the Look
+     * this export applied. AppliedLook, the Look in the copy's pixels, is only written when it's known what the source
+     * already had: an older copy may have a Look baked in that nothing records.
+     */
+    private fun exportTags(r: Recipe): Map<String, String> {
+        val from = XmpFile.read(contentResolver, src)
+        val now = if (r.mode != ArtMode.OFF && Art.supported) Xmp.lookName(r.mode) else Xmp.OFF
+        // a camera original made before these fields existed is still known to be untouched by its name alone
+        val before = from[Xmp.APPLIED_LOOK] ?: Xmp.OFF.takeIf { Regex("""FIB_\d{8}_\d{6}(?: \(\d+\))?""").matches(originalInfo().first) }
+        val applied = when {
+            before == null -> null
+            before == Xmp.OFF -> now
+            now == Xmp.OFF -> before
+            else -> "$before + $now"
+        }
+        return Xmp.captureOf(from) + (Xmp.EXPORT_LOOK to now) + (if (applied != null) mapOf(Xmp.APPLIED_LOOK to applied) else emptyMap())
     }
 
     private fun originalInfo(): Pair<String, Long?> = runCatching {

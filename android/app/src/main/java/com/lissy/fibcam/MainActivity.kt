@@ -1816,6 +1816,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         // The art look at the moment of the shot. The original is saved as-is; the look becomes a copy.
         // the frame is the whole photo, so the live mask (frame uv) is already in the photo's own coordinates
         val recipe = if (Art.supported && art != ArtMode.OFF) Recipe(art, artValues.copyOf(), liveSeed, followActive, Focus.toPhoto(liveMask(), deviceRot, overlay.frame.width() / overlay.frame.height())) else null
+        // What was selected at this press, kept with the shot even if the settings change while it saves
+        val tags = Xmp.Capture(if (recipe != null) Xmp.lookName(art) else Xmp.OFF, Xmp.guideName(guide), Xmp.variantName(guide, quadrant, triFlip))
         val first = if (double) firstUri else null
         val takingFirst = double && first == null
         val blendNow = blend; val strengthNow = blendStrength
@@ -1833,17 +1835,19 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             override fun onImageSaved(out: ImageCapture.OutputFileResults) {
                 if (torchFlash) endTorchFlash()
                 val uri = out.savedUri ?: return
+                // queued first, so the copies below read an original that is already tagged
+                saveExecutor.execute { XmpFile.tag(contentResolver, uri, tags.fields() + (Xmp.APPLIED_LOOK to Xmp.OFF)) }
                 lastUri = uri
                 prefs.edit().putString("lastUri", uri.toString()).putString("thumbUri", uri.toString()).apply()
                 if (takingFirst) { setFirst(uri); loadThumb(); return }           // exposure 1: kept as-is, now floats over the live view
                 if (first != null) {                                               // exposure 2: original kept, the pair saved as a copy
-                    saveDouble(first, uri, name, blendNow, strengthNow, recipe)
+                    saveDouble(first, uri, name, blendNow, strengthNow, recipe, tags)
                     firstUri = null; ghostBmp = null; prefs.edit().remove("firstUri").apply(); syncDoubleBtn(); applyGhost()
                     loadThumb(); return
                 }
                 if (recipe != null) {
                     prefs.edit().putString("art:$uri", recipe.encode()).apply()   // the editor reopens with this look
-                    saveArtCopy(uri, name, recipe)
+                    saveArtCopy(uri, name, recipe, tags)
                     liveSeed = (Math.random() * 1000).toFloat(); applyLiveArt()   // fresh leaks and grain for the next frame
                 }
                 loadThumb()
@@ -1877,7 +1881,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         return if (n == 0) 1f else sum / (n * 255f)
     }
 
-    private fun saveDouble(first: Uri, second: Uri, name: String, b: Blend, strength: Float, r: Recipe?) {
+    private fun saveDouble(first: Uri, second: Uri, name: String, b: Blend, strength: Float, r: Recipe?, tags: Xmp.Capture) {
         saveExecutor.execute {
             val res = runCatching {
                 val base = Exposure.decode(contentResolver, second, mutable = true)
@@ -1892,7 +1896,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val dest = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("no destination")
-                contentResolver.openOutputStream(dest).use { os -> out.compress(Bitmap.CompressFormat.JPEG, 95, os!!) }
+                val applied = if (r != null && Build.VERSION.SDK_INT >= 33) Xmp.lookName(r.mode) else Xmp.OFF
+                contentResolver.openOutputStream(dest).use { os -> os!!.write(jpegWithTags(out, tags.fields() + (Xmp.APPLIED_LOOK to applied))) }
                 contentResolver.update(dest, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 out.recycle()
                 dest
@@ -1907,7 +1912,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
     }
 
-    private fun saveArtCopy(original: Uri, name: String, r: Recipe) {
+    private fun saveArtCopy(original: Uri, name: String, r: Recipe, tags: Xmp.Capture) {
         if (Build.VERSION.SDK_INT < 33) return
         saveExecutor.execute {
             val res = runCatching {
@@ -1921,7 +1926,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val dest = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("no destination")
-                contentResolver.openOutputStream(dest).use { os -> out.compress(Bitmap.CompressFormat.JPEG, 95, os!!) }
+                contentResolver.openOutputStream(dest).use { os -> os!!.write(jpegWithTags(out, tags.fields() + (Xmp.APPLIED_LOOK to Xmp.lookName(r.mode)))) }
                 contentResolver.update(dest, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 out.recycle()
                 dest
@@ -1941,6 +1946,12 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                     .onFailure { Toast.makeText(this, "Saved the original; the art copy failed: ${it.message}", Toast.LENGTH_LONG).show() }
             }
         }
+    }
+
+    /** The same quality-95 JPEG as before, with the shot's Crooked Light fields in its XMP. */
+    private fun jpegWithTags(b: Bitmap, fields: Map<String, String>): ByteArray {
+        val bytes = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+        return XmpFile.tagBytes(bytes, fields)
     }
 
     private fun loadThumb() {
@@ -2046,8 +2057,10 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     }
 
     companion object {
-        /** Where photos are saved. Kept from before the rename so existing galleries stay together. */
-        const val PHOTO_DIR = "Pictures/Fibonacci Camera"
+        /** Where every new photo goes: the "Crooked Light" album in Pictures (camera shots, copies, Edit-a-copy exports). */
+        const val PHOTO_DIR = "Pictures/Crooked Light"
+        /** Where photos went before; they stay there. Anything that lists the app's photos should look in both. */
+        const val LEGACY_PHOTO_DIR = "Pictures/Fibonacci Camera"
         /** Auto flash fires (as the torch) when the scene averages darker than this. */
         const val AUTO_FLASH_LUMA = 0.18f
         /** How long the torch lights the scene before the shot, so exposure and white balance settle. */
