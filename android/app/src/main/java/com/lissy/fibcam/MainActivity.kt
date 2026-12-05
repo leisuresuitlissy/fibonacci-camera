@@ -719,22 +719,45 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         sheet { box, dlg ->
             box.addView(label("Double exposure", 17f, cText, T.semibold))
             box.addView(label(if (firstUri == null) "The next photo is the first exposure; the one after is laid over it." else "The first exposure floats over the viewfinder. The next photo completes the pair.", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(16f)) })
-            box.addView(label("BLEND", 10f, cGold, T.medium, 0.08f))
-            val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(8f), 0, dpi(14f)) }
-            fun paint() { for (i in 0 until modes.childCount) { val t = modes.getChildAt(i) as TextView; val on = t.tag == blend
-                t.setTextColor(if (on) T.AMBER else T.IVORY); t.background = pill(T.CARBON, dp(13f), if (on) T.AMBER else T.BORDER, dpi(1f)) } }
-            for (b in Blend.values()) modes.addView(text(b.label, 11f, T.IVORY, T.medium, caps = true).apply {
-                tag = b; gravity = Gravity.CENTER; setPadding(dpi(10f), 0, dpi(10f), 0)
+            // Blend controls in the Look panel's pattern (LookControls): blend names in a row, the chosen one in
+            // Amber, a divider and Reset all; then the Look slider for strength with its value on the right.
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val names = FadeScroller(this, dp(24f), T.GRAPHITE)
+            val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            names.addView(modes, FrameLayout.LayoutParams(wrap, match))
+            head.addView(names, LinearLayout.LayoutParams(0, dpi(32f), 1f))
+            head.addView(View(this).apply { setBackgroundColor(T.alpha(Color.WHITE, 0.14f)) }, LinearLayout.LayoutParams(dpi(1f), dpi(18f)).apply { leftMargin = dpi(10f); rightMargin = dpi(10f) })
+            val reset = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_reset_ev) }, LinearLayout.LayoutParams(dpi(12f), dpi(12f)))
+                addView(text("Reset all", 11f, T.IVORY, T.medium, caps = true), LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dpi(5f) })
+                background = android.graphics.drawable.InsetDrawable(pill(T.CARBON, dp(13f), T.IVORY, dpi(1f).coerceAtLeast(1)), 0, dpi(9f), 0, dpi(9f))
+                setPadding(dpi(10f), 0, dpi(10f), 0)
+                contentDescription = "Reset blend and strength"
+            }
+            head.addView(reset, LinearLayout.LayoutParams(wrap, dpi(44f)))
+            box.addView(head, LinearLayout.LayoutParams(match, dpi(44f)))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val slider = ValueSlider(this)
+            val sv = text("", 12f, T.AMBER, T.medium, 0.08f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+            row.addView(slider, LinearLayout.LayoutParams(0, dpi(18f), 1f))
+            row.addView(sv, LinearLayout.LayoutParams(dpi(30f), dpi(18f)).apply { leftMargin = dpi(10f) })
+            box.addView(row, LinearLayout.LayoutParams(match, dpi(18f)).apply { topMargin = dpi(6f); bottomMargin = dpi(18f) })
+            fun paint() {
+                for (i in 0 until modes.childCount) (modes.getChildAt(i) as TextView).apply { val on = tag == blend
+                    setTextColor(if (on) T.AMBER else T.IVORY); typeface = if (on) T.semibold else T.medium }
+                slider.value = blendStrength; sv.text = "${(blendStrength * 100).roundToInt()}"
+                val changed = blend != Blend.SCREEN || kotlin.math.abs(blendStrength - 0.6f) > 0.001f
+                reset.isEnabled = changed; reset.alpha = if (changed) 1f else 0.4f
+            }
+            Blend.values().forEachIndexed { i, b -> modes.addView(text(b.label, 11f, T.IVORY, T.medium, caps = true).apply {
+                tag = b; gravity = Gravity.CENTER_VERTICAL
                 setOnClickListener { blend = b; save(); applyGhost(); paint() }
-            }, LinearLayout.LayoutParams(wrap, dpi(26f)).apply { rightMargin = dpi(8f) })
-            paint(); box.addView(modes)
-            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            head.addView(label("STRENGTH", 10f, cGold, T.medium, 0.08f)); head.addView(spacer())
-            val sv = label("${(blendStrength * 100).roundToInt()}%", 11f, cGold, T.medium); head.addView(sv)
-            box.addView(head)
-            box.addView(ValueSlider(this).apply { value = blendStrength
-                onChange = { v -> blendStrength = v; sv.text = "${(v * 100).roundToInt()}%"; applyGhost() }
-                onStop = { save() } }, LinearLayout.LayoutParams(match, dpi(18f)).apply { topMargin = dpi(10f); bottomMargin = dpi(18f) })
+            }, LinearLayout.LayoutParams(wrap, match).apply { if (i > 0) leftMargin = dpi(14f) }) }
+            slider.onChange = { v -> blendStrength = v; sv.text = "${(v * 100).roundToInt()}"; applyGhost() }
+            slider.onStop = { save(); paint() }
+            reset.setOnClickListener { blend = Blend.SCREEN; blendStrength = 0.6f; save(); applyGhost(); paint(); Haptics.neutral(reset) }
+            paint()
             if (firstUri == null) box.addView(sheetButton("Use a photo as the first exposure", false) {
                 dlg.dismiss(); pickFirst.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dpi(8f) })
@@ -1844,7 +1867,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                 if (takingFirst) { setFirst(uri); loadThumb(); return }           // exposure 1: kept as-is, now floats over the live view
                 if (first != null) {                                               // exposure 2: original kept, the pair saved as a copy
                     saveDouble(first, uri, name, blendNow, strengthNow, recipe, tags)
-                    firstUri = null; ghostBmp = null; prefs.edit().remove("firstUri").apply(); syncDoubleBtn(); applyGhost()
+                    firstUri = null; ghostBmp = null; prefs.edit().remove("firstUri").apply()
+                    turnOffDouble()                                                // the pair is done: back to single shots
                     loadThumb(); return
                 }
                 if (recipe != null) {
