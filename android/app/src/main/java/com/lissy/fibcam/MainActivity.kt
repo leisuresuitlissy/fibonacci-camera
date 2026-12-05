@@ -475,7 +475,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
         doubleIcon = ImageView(this).apply { setImageResource(R.drawable.ic_double); scaleType = ImageView.ScaleType.CENTER }
         doubleBtn.addView(doubleIcon, LinearLayout.LayoutParams(dpi(24f), dpi(24f)))
-        doubleLabel = text("Double exposure", 12f, T.IVORY, T.medium)
+        doubleLabel = text("Double", 12f, T.IVORY, T.medium)
         doubleBtn.addView(doubleLabel, LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dpi(6f) })
         header.addView(doubleBtn, lp(wrap, dpi(34f), Gravity.START or Gravity.CENTER_VERTICAL))
         flashBtn = FrameLayout(this).apply {
@@ -698,7 +698,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         setActive(doubleBtn, doubleIcon, double)
         doubleBtn.contentDescription = if (double) "Double exposure on" else "Double exposure off"
         doubleLabel.setTextColor(if (double) T.AMBER else T.IVORY)
-        doubleLabel.text = if (!double) "Double exposure" else if (firstUri == null) "Exposure 1 of 2" else "Exposure 2 of 2"
+        doubleLabel.text = if (!double) "Double" else if (firstUri == null) "1 of 2" else "2 of 2"
     }
 
     /** Every tap opens the options (blend, strength, first frame, turn off); from off, it turns double exposure on first. */
