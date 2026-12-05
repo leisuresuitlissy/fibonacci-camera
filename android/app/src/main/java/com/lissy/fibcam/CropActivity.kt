@@ -275,7 +275,7 @@ class CropActivity : ComponentActivity() {
         hudStack.addView(noteView, LinearLayout.LayoutParams(wrap, wrap))
         root.addView(hudStack, lp(0, 0))
 
-        // header: Double exposure on the left, where it is in the camera (flash is camera-only; Coach lives in Settings)
+        // header: Double exposure on the left, where it is in the camera (flash is camera-only)
         header = FrameLayout(this)
         doubleBtn = roundIcon(R.drawable.ic_double, 34f, "Double exposure") { onDoubleBtn() }
         header.addView(doubleBtn, lp(dpi(34f), dpi(34f), Gravity.START or Gravity.CENTER_VERTICAL))

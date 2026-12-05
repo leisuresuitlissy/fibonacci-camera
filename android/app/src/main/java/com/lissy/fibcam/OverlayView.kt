@@ -16,7 +16,7 @@ import android.view.View
 
 /**
  * Draws the guide over the viewfinder. Normal shooting shows only the guide and a focus ring
- * that fades after a tap. The tracked subject and the line to the goal appear only in Coach mode.
+ * that fades after a tap.
  */
 class OverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
@@ -38,12 +38,9 @@ class OverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
     var quadrant = 0
     var triFlip = false
     var align = 1
-    // Coach mode only
-    var coach = false
+    /** The tapped subject being followed (not drawn). */
     var target: PointF? = null
     var targetLost = false
-    var goal: PointF? = null
-    var aligned = false
     /** Hide the guide lines (the guide still drives any linked focus). */
     var hidden = false
         set(v) { field = v; invalidate() }
@@ -66,8 +63,6 @@ class OverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
     private val gold = 0xFFE9B65B.toInt()
     private val white = 0xFFFFFFFF.toInt()
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f; color = white; alpha = 26 }
-    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
-    private val link = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = gold; alpha = 200; pathEffect = DashPathEffect(floatArrayOf(4 * d, 4 * d), 0f) }
     private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = white }
     private var focusAt: PointF? = null
     private var focusT = 1f
@@ -139,7 +134,6 @@ class OverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
         if (!hidden) painter.draw(c, guideFrame, guide, quadrant, triFlip, trueSpiral = false, align = align, selected = selectedAnchor)
         drawMask(c)
         drawFocus(c)
-        if (coach) drawCoach(c)
     }
 
     /** Shows the simulated focus region while it's being adjusted; it fades away by itself. */
@@ -187,17 +181,4 @@ class OverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
         c.drawCircle(p.x, p.y, r, focusPaint)
     }
 
-    private fun drawCoach(c: Canvas) {
-        val p = target ?: return
-        val g = goal
-        if (g != null && !aligned && !targetLost) c.drawLine(p.x, p.y, g.x, g.y, link)
-        mark.color = if (aligned && !targetLost) gold else white
-        mark.alpha = 230
-        mark.pathEffect = DashPathEffect(floatArrayOf(5 * d, 4 * d), 0f)
-        c.drawCircle(p.x, p.y, 17 * d, mark)
-        mark.pathEffect = null
-        val a = 19 * d; val b = 24 * d
-        c.drawLine(p.x - b, p.y, p.x - a, p.y, mark); c.drawLine(p.x + a, p.y, p.x + b, p.y, mark)
-        c.drawLine(p.x, p.y - b, p.x, p.y - a, mark); c.drawLine(p.x, p.y + a, p.x, p.y + b, mark)
-    }
 }

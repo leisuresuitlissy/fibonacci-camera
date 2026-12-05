@@ -90,8 +90,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private lateinit var preview: PreviewView
     private lateinit var overlay: OverlayView
     private lateinit var hud: FrameLayout
-    private lateinit var hudStack: LinearLayout
-    private lateinit var pill: TextView
     private lateinit var header: FrameLayout
     private lateinit var doubleBtn: LinearLayout
     private lateinit var doubleIcon: ImageView
@@ -132,7 +130,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private var quadrant = 0
     private var triFlip = false
     private val align = 1                 // the spiral is always centred
-    private var coach = false
     private var front = false
     private var flashMode = ImageCapture.FLASH_MODE_OFF
     private var layer = "COMPOSE"         // COMPOSE, ART, EXPOSURE — switching never clears the others
@@ -192,7 +189,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private val tracker = Tracker()
     private var trackState: Tracker.State? = null
     private var aligned = false
-    private var hintUntil = 0L
     private var lastUri: Uri? = null
 
     private var zoomRatio = 1f
@@ -253,7 +249,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         saveOriginal = prefs.getBoolean("saveOriginal", true)
         remember = prefs.getBoolean("remember2", false)     // off by default: every launch starts fresh
         guideOpacity = prefs.getFloat("guideOpacity", 0.75f)
-        coach = prefs.getBoolean("coach", false)
         // A restore (Android rebuilt the screen behind your back) brings everything back. Otherwise every launch
         // starts fresh: Compose, Thirds, the Original look, every Look's sliders back at 50%, exposure 0.
         // Settings › Remember my settings brings back the last Look, guide and exposure value instead.
@@ -341,7 +336,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             "render" -> renderShot = s
             "batch" -> labBatch()
             "edit" -> openEditTest(p)
-            "double" -> { double = true; coach = true; flashMode = ImageCapture.FLASH_MODE_ON }
+            "double" -> { double = true; flashMode = ImageCapture.FLASH_MODE_ON }
         }
     }
 
@@ -378,7 +373,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     private fun save() {
         prefs.edit().putString("guide", guide.name).putInt("quadrant", quadrant)
-            .putBoolean("triFlip", triFlip).putBoolean("coach", coach)
+            .putBoolean("triFlip", triFlip)
             .putString("layer", layer).putString("art", art.name)
             .putBoolean("follow2", follow).putBoolean("haptics", Haptics.enabled)
             .putBoolean("double", double).putString("firstUri", firstUri?.toString())
@@ -457,13 +452,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutFrame() }
         root.addView(stage, lp(0, 0))
 
-        // messages under the header: coaching (double exposure progress is on the Double button's label)
-        hudStack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        pill = text("", 12f, T.IVORY, T.medium).apply { setPadding(dpi(14f), dpi(8f), dpi(14f), dpi(8f)); visibility = View.GONE }
-        hudStack.addView(pill, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dpi(8f) })
-        root.addView(hudStack, lp(0, 0))
-
-        // header (Figma Camera / Header): Double exposure on the left (Coach lives in Settings); Flash on the right
+        // header (Figma Camera / Header): Double exposure on the left; Flash on the right
         header = FrameLayout(this)
         // Double exposure: icon + label; while on, the label counts the exposures
         doubleBtn = LinearLayout(this).apply {
@@ -632,7 +621,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         at(stage, 0, vfTop, w, vfH)
         val headTop = max(vfTop, insetTop) + dpi(12f)
         at(header, dpi(16f), headTop, w - dpi(32f), dpi(34f))
-        at(hudStack, 0, headTop + dpi(46f), w, wrap)
         // zoom: centred, its bottom edge 10dp above the viewfinder's
         (zoomRow.layoutParams as FrameLayout.LayoutParams).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; topMargin = vfBottom - dpi(41f); width = wrap; height = dpi(31f) }
         zoomRow.requestLayout()
@@ -1145,12 +1133,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         cam.addView(switchRow("Remember my settings", "Restore the last Look, guide and exposure value.", remember) { v, _ -> remember = v; save() })
         cam.addView(View(this).apply { setBackgroundColor(T.alpha(T.CARBON, 0.7f)) }, LinearLayout.LayoutParams(dpi(320f), dpi(1f)))
         cam.addView(switchRow("Haptic feedback", "Use subtle vibrations when adjusting controls.", Haptics.enabled) { v, sw -> Haptics.enabled = v; save(); if (v) Haptics.confirm(sw) })
-        cam.addView(View(this).apply { setBackgroundColor(T.alpha(T.CARBON, 0.7f)) }, LinearLayout.LayoutParams(dpi(320f), dpi(1f)))
-        cam.addView(switchRow("Coach", "Tap your subject and get directions to line it up with the guide.", coach) { v, _ ->
-            coach = v
-            if (coach) hintUntil = SystemClock.uptimeMillis() + 4000
-            save(); updateHud(); this@MainActivity.overlay.invalidate()
-        })
 
         val g = section(body, "Composition guides")
         val gBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(16f), dpi(16f), dpi(16f), dpi(16f)) }
@@ -1294,7 +1276,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             camera?.cameraControl?.setExposureCompensationIndex(evIndex)
             evSlider.ev = evIndex * evStep; evValue.text = evShort(); syncEvChip()
         }
-        hintUntil = SystemClock.uptimeMillis() + 4000
         updateHud(); applyLiveArt()
         overlay.post { focusOnAnchor() }          // Follow guide: the camera starts focused on the target
     }
@@ -1399,18 +1380,12 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         val fr = overlay.frame
         if (!fr.contains(sx, sy)) return
         run {
-            // The tap names the subject to follow, so the phone can buzz when it lands on the guide.
-            // In Coach, tapping the marked subject again lets it go; without Coach there's nothing to tap, so a tap always re-aims.
-            val cur = overlay.target
-            if (coach && cur != null && trackState?.lost != true && Geo.dist(cur, PointF(sx, sy)) < dp(28f)) {
-                tracker.clear(); trackState = null; overlay.target = null; aligned = false; tapFocus = null; overlay.invalidate(); updateHud(); applyLiveArt()
-            } else {
-                var nx = (sx - fr.left) / fr.width(); val ny = (sy - fr.top) / fr.height()
-                if (front) nx = 1f - nx                                   // the preview is mirrored, the analysis frames aren't
-                tracker.target(nx, ny)
-                aligned = false
-                focusAt(sx, sy)
-            }
+            // The tap names the subject to follow, so the phone can buzz when it lands on the guide; a tap always re-aims.
+            var nx = (sx - fr.left) / fr.width(); val ny = (sy - fr.top) / fr.height()
+            if (front) nx = 1f - nx                                   // the preview is mirrored, the analysis frames aren't
+            tracker.target(nx, ny)
+            aligned = false
+            focusAt(sx, sy)
         }
         // Follow guide on: the camera focuses on the guide's target, not wherever the tap landed
         if (lookFollows) focusOnAnchor() else requestFocus(sx, sy)
@@ -1480,7 +1455,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         cam.cameraControl.setZoomRatio((zoomRatio * factor).coerceIn(zoomMin, zoomMax))
     }
 
-    // =========================================================== tracking + coaching
+    // =========================================================== tracking
     private fun onTrack(st: Tracker.State?) {
         trackState = st
         val fr = overlay.frame
@@ -1761,63 +1736,19 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         settingsStatus?.text = text; settingsAction?.text = action
     }
 
-    /** Screen offset (subject minus goal) → the move that fixes it, in the world's terms. */
-    private fun coachLine(dx: Float, dy: Float): String {
-        val (wx, wy) = when (deviceRot) { 90 -> -dy to dx; 180 -> -dx to -dy; 270 -> dy to -dx; else -> dx to dy }
-        val out = ArrayList<String>(2)
-        // Subject right of the goal: aim the camera right, which slides the scene left.
-        if (abs(wx) > 0.015f) out.add((if (abs(wx) < 0.08f) "slightly " else "") + if (wx > 0) "right" else "left")
-        if (abs(wy) > 0.015f) out.add((if (abs(wy) < 0.08f) "slightly " else "") + if (wy > 0) "down" else "up")
-        return if (out.isEmpty()) "Hold there" else "Aim " + out.joinToString(" and ")
-    }
-
-    private fun levelBit(): String {
-        val l = level ?: return ""
-        return if (l < 1.5f) " · level" else " · ${l.roundToInt()}° off level"
-    }
-
     private fun updateHud() {
         if (!::hud.isInitialized) return
-        overlay.coach = coach
-        if (!coach) {
-            // Normal shooting: just the guide on screen. The tapped subject is followed silently, and
-            // the phone buzzes once when it lands on a guide point (eye, power point, intersection).
-            pill.visibility = View.GONE; overlay.goal = null; overlay.aligned = false
-            val fr = overlay.guideFrame; val st = trackState; val p = overlay.target
-            if (st == null || p == null || st.lost || fr.isEmpty) {
-                aligned = false
-                return
-            }
-            val best = Geo.nearestGoal(guide, fr, quadrant, triFlip, p, align) ?: run { aligned = false; return }
-            val d = Geo.dist(p, best)
-            val r = max(dp(14f), 0.045f * min(fr.width(), fr.height()))
-            if (!aligned && d < r) { aligned = true; buzz() } else if (aligned && d > r * 1.8f) aligned = false
+        // Just the guide on screen. The tapped subject is followed silently, and
+        // the phone buzzes once when it lands on a guide point (eye, power point, intersection).
+        val fr = overlay.guideFrame; val st = trackState; val p = overlay.target
+        if (st == null || p == null || st.lost || fr.isEmpty) {
+            aligned = false
             return
         }
-        val fr = overlay.guideFrame
-        val st = trackState
-        val text: String
-        var on = false
-        val p = overlay.target
-        if (st == null || p == null) { text = "Tap your subject"; overlay.goal = null }
-        else if (st.lost) { text = "Tap your subject again"; overlay.goal = null }
-        else {
-            val best = Geo.nearestGoal(guide, fr, quadrant, triFlip, p, align)
-            overlay.goal = best
-            if (best == null) { text = "Pick a guide to aim for"; aligned = false }
-            else {
-                val d = Geo.dist(p, best)
-                val r = max(dp(14f), 0.045f * min(fr.width(), fr.height()))
-                if (!aligned && d < r) { aligned = true; buzz() } else if (aligned && d > r * 1.8f) aligned = false
-                on = aligned
-                text = if (aligned) "Aligned" + levelBit() else coachLine((p.x - best.x) / fr.width(), (p.y - best.y) / fr.height())
-            }
-        }
-        overlay.aligned = aligned
-        pill.visibility = View.VISIBLE
-        pill.text = text
-        pill.setTextColor(if (on) T.AMBER else T.IVORY)
-        pill.background = pill(T.alpha(T.CARBON, 0.85f), dp(16f), if (on) T.AMBER else null, dpi(1f))
+        val best = Geo.nearestGoal(guide, fr, quadrant, triFlip, p, align) ?: run { aligned = false; return }
+        val d = Geo.dist(p, best)
+        val r = max(dp(14f), 0.045f * min(fr.width(), fr.height()))
+        if (!aligned && d < r) { aligned = true; buzz() } else if (aligned && d > r * 1.8f) aligned = false
     }
 
     // =========================================================== level
