@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- only to ask GitHub whether a newer build exists -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- the gallery grid behind the picture-plus button; asked only when it first opens.
+         Android 14+ lets you grant just some photos (READ_MEDIA_VISUAL_USER_SELECTED). -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <application
         android:allowBackup="true"

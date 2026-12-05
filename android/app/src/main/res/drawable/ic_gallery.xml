@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <!-- the Crooked Light gallery: a 2 × 2 grid of photos, same 1.75 line as the other shutter-row icons -->
+    <path android:pathData="M5.5 4H9.5C10.33 4 11 4.67 11 5.5V9.5C11 10.33 10.33 11 9.5 11H5.5C4.67 11 4 10.33 4 9.5V5.5C4 4.67 4.67 4 5.5 4Z" android:strokeColor="#FFF4EDE1" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M14.5 4H18.5C19.33 4 20 4.67 20 5.5V9.5C20 10.33 19.33 11 18.5 11H14.5C13.67 11 13 10.33 13 9.5V5.5C13 4.67 13.67 4 14.5 4Z" android:strokeColor="#FFF4EDE1" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M5.5 13H9.5C10.33 13 11 13.67 11 14.5V18.5C11 19.33 10.33 20 9.5 20H5.5C4.67 20 4 19.33 4 18.5V14.5C4 13.67 4.67 13 5.5 13Z" android:strokeColor="#FFF4EDE1" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M14.5 13H18.5C19.33 13 20 13.67 20 14.5V18.5C20 19.33 19.33 20 18.5 20H14.5C13.67 20 13 19.33 13 18.5V14.5C13 13.67 13.67 13 14.5 13Z" android:strokeColor="#FFF4EDE1" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+</vector>
