@@ -1996,7 +1996,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private var deleting: Capture? = null
 
     /**
-     * Every shot this app has taken and still owns, newest first: the photo folder as MediaStore lists it to
+     * Every shot this app has taken and still owns, newest first: both photo folders (Crooked Light and the older
+     * Fibonacci Camera one) as MediaStore lists them to
      * the app, which (with no storage permission) is exactly the photos the app saved itself.
      */
     private fun loadCaptures(): List<Capture> {
@@ -2004,8 +2005,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         val files = ArrayList<Shots.File>()
         runCatching {
             contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'FIB%'",
-                arrayOf("$PHOTO_DIR/", PHOTO_DIR), null)?.use { c ->
+                "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?, ?, ?) AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'FIB%'",
+                arrayOf("$PHOTO_DIR/", PHOTO_DIR, "$LEGACY_PHOTO_DIR/", LEGACY_PHOTO_DIR), null)?.use { c ->
                 while (c.moveToNext()) files.add(Shots.File(c.getLong(0), c.getString(1) ?: continue))
             }
         }
