@@ -93,10 +93,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private lateinit var hudStack: LinearLayout
     private lateinit var pill: TextView
     private lateinit var nice: TextView
+    private lateinit var exposureTag: TextView
     private lateinit var header: FrameLayout
-    private lateinit var doubleBtn: LinearLayout
-    private lateinit var doubleIcon: ImageView
-    private lateinit var doubleLabel: TextView
+    private lateinit var doubleBtn: ImageView
     private lateinit var flashBtn: FrameLayout
     private lateinit var flashIcon: ImageView
     private lateinit var flashAuto: TextView
@@ -458,8 +457,15 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutFrame() }
         root.addView(stage, lp(0, 0))
 
-        // messages under the header: coaching, "Nice" (double exposure progress is on the Double button's label)
+        // messages under the header: double exposure progress, coaching, "Nice"
         hudStack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        exposureTag = text("", 12f, T.IVORY, T.medium).apply {
+            setPadding(dpi(12f), dpi(7f), dpi(12f), dpi(7f)); visibility = View.GONE
+            background = pill(T.alpha(T.CARBON, 0.85f), dp(16f), T.AMBER, dpi(1f))
+            setTextColor(T.AMBER)
+            setOnClickListener { discardFirst() }
+        }
+        hudStack.addView(exposureTag, LinearLayout.LayoutParams(wrap, wrap))
         pill = text("", 12f, T.IVORY, T.medium).apply { setPadding(dpi(14f), dpi(8f), dpi(14f), dpi(8f)); visibility = View.GONE }
         hudStack.addView(pill, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dpi(8f) })
         nice = text("Nice", 12f, T.AMBER, T.semibold).apply {
@@ -470,19 +476,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
         // header (Figma Camera / Header): Double exposure on the left (Coach lives in Settings); Flash on the right
         header = FrameLayout(this)
-        // Double exposure: icon + label; while on, the label counts the exposures
-        doubleBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpi(5f), 0, dpi(12f), 0)
-            background = pill(T.CARBON, dp(17f))
-            contentDescription = "Double exposure"
-            setOnClickListener { onDoubleBtn() }
-        }
-        doubleIcon = ImageView(this).apply { setImageResource(R.drawable.ic_double); scaleType = ImageView.ScaleType.CENTER }
-        doubleBtn.addView(doubleIcon, LinearLayout.LayoutParams(dpi(24f), dpi(24f)))
-        doubleLabel = text("Double exposure", 12f, T.IVORY, T.medium)
-        doubleBtn.addView(doubleLabel, LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dpi(6f) })
-        header.addView(doubleBtn, lp(wrap, dpi(34f), Gravity.START or Gravity.CENTER_VERTICAL))
+        doubleBtn = roundIcon(R.drawable.ic_double, 34f, "Double exposure") { onDoubleBtn() }
+        header.addView(doubleBtn, lp(dpi(34f), dpi(34f), Gravity.START or Gravity.CENTER_VERTICAL))
         flashBtn = FrameLayout(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(T.CARBON) }
             setOnClickListener { cycleFlash() }
@@ -704,10 +699,10 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     // ---- double exposure
     private fun syncDoubleBtn() {
-        setActive(doubleBtn, doubleIcon, double)
+        setActive(doubleBtn, doubleBtn, double)
         doubleBtn.contentDescription = if (double) "Double exposure on" else "Double exposure off"
-        doubleLabel.setTextColor(if (double) T.AMBER else T.IVORY)
-        doubleLabel.text = if (!double) "Double exposure" else if (firstUri == null) "Exposure 1 of 2" else "Exposure 2 of 2"
+        exposureTag.visibility = if (double) View.VISIBLE else View.GONE
+        exposureTag.text = if (firstUri == null) "Exposure 1 of 2" else "Exposure 2 of 2  ✕"
     }
 
     /** Off: turns double exposure on. On: opens its options (blend, strength, first frame, turn off). */
