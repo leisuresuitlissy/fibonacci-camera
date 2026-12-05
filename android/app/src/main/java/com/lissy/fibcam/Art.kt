@@ -224,7 +224,7 @@ object Focus {
         var far = 0f
         for (sx in floatArrayOf(-0.5f, 0.5f)) for (sy in floatArrayOf(-0.5f, 0.5f))
             far = maxOf(far, kotlin.math.abs((sx * aspect - cx) * nx + (sy - cy) * ny))
-        return maxOf(far - m.size, 0.05f) * (0.2f + 0.52f * m.feather)
+        return maxOf(far - m.size, 0.05f) * (0.22f + 0.5f * kotlin.math.sqrt(m.feather))
     }
 
     /** The Focus value whose band passes through (u, v) at angle [a] (radians). */
@@ -396,9 +396,10 @@ object Art {
 
 /**
  * Tilt Shift as a layered GPU blur, built the same way for the viewfinder and for saved photos, so they match.
- * The picture's edges are clamped (TILT_CLAMP), then blurred to three strengths: 20%, 50% and 100% of the
- * radius ([radius]: Depth × Intensity, a share of the frame's short side, so it scales with resolution).
- * Each level fades into the next across the feather (TILT_LAYER), the untouched picture sits on top inside
+ * The picture's edges are clamped (TILT_CLAMP), then blurred to five strengths, each double the last: 1/16, 1/8,
+ * 1/4, 1/2 and all of the radius ([radius]: Depth × Intensity, a share of the frame's short side, so it scales with
+ * resolution). Neighbouring levels are close enough that crossfading them reads as one smooth blur, with no sharp
+ * copy left on top. Each level fades into the next across the feather (TILT_LAYER), the untouched picture sits on top inside
  * the band, and the grade and vignette finish it (TILT_GRADE). The platform blur downsamples internally,
  * so even a very large radius stays smooth and cheap.
  */
@@ -420,15 +421,17 @@ class TiltFx private constructor(
         fun layer(i: Int, under: RenderEffect?): RenderEffect =
             RenderEffect.createRuntimeShaderEffect(layers[i], "content").let { if (under == null) it else RenderEffect.createChainEffect(it, under) }
         fun over(dst: RenderEffect, src: RenderEffect) = RenderEffect.createBlendModeEffect(dst, src, BlendMode.SRC_OVER)
-        var comp = over(blur(1f), layer(2, blur(0.5f)))
-        comp = over(comp, layer(1, blur(0.2f)))
+        var comp = over(blur(1f), layer(4, blur(0.5f)))
+        comp = over(comp, layer(3, blur(0.25f)))
+        comp = over(comp, layer(2, blur(0.125f)))
+        comp = over(comp, layer(1, blur(0.0625f)))
         comp = over(comp, layer(0, null))
         return RenderEffect.createChainEffect(gradeFx, comp)
     }
 
     companion object {
         fun create(): TiltFx? = runCatching {
-            TiltFx(RuntimeShader(ArtShaders.TILT_CLAMP), List(3) { RuntimeShader(ArtShaders.TILT_LAYER) }, RuntimeShader(ArtShaders.TILT_GRADE))
+            TiltFx(RuntimeShader(ArtShaders.TILT_CLAMP), List(5) { RuntimeShader(ArtShaders.TILT_LAYER) }, RuntimeShader(ArtShaders.TILT_GRADE))
         }.getOrNull()
 
         /** Matches the shaders' tiltR(): 11% of the short side at full Depth, scaled by Intensity (full from 50%, +25% at 100%). */

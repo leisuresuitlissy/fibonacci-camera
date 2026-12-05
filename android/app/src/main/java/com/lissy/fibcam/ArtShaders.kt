@@ -83,14 +83,15 @@ float3 blurWide(float2 p, float r) {
 // The focus mask: 0 inside the sharp region, rising smoothly to 1 across the feather.
 // Measured in frame heights from the mask's centre (radial) or centre line (band).
 // Tilt Shift's band (type 3) takes Feather as a share of the room left between the sharp band and the
-// frame's far corner, so even full Feather leaves a fully blurred region (20% of the room at 0, 72% at 100%).
+// frame's far corner, so even full Feather leaves a fully blurred region (22% of the room at 0, 57% at the
+// default 50%, 72% at 100%: the default spends most of the room on a gradual falloff).
 float bandFeather() {
     float a = res.x / res.y;
     float2 n = float2(-sin(msk.z), cos(msk.z));
     float2 c = (msk.xy - 0.5) * float2(a, 1.0);
     float far = max(max(abs(dot(float2(-0.5 * a, -0.5) - c, n)), abs(dot(float2(0.5 * a, -0.5) - c, n))),
                     max(abs(dot(float2(-0.5 * a, 0.5) - c, n)), abs(dot(float2(0.5 * a, 0.5) - c, n))));
-    return max(far - msz.x, 0.05) * (0.2 + 0.52 * msz.y);
+    return max(far - msz.x, 0.05) * (0.22 + 0.5 * sqrt(msz.y));
 }
 float maskSoft(float2 p) {
     if (msk.w < 0.5) return 0.0;
@@ -631,14 +632,18 @@ half4 main(float2 p) { return content.eval(clamp(p, org + 0.5, org + res - 0.5))
 """
 
     /**
-     * TiltFx, a blur layer: the picture (lyr 0, sharp) or a blur level (lyr 1, 2) with the alpha that crossfades it into
-     * the next stronger level as you move away from the band. Outside the frame the sharp original stays.
+     * TiltFx, a blur layer: the picture (lyr 0, sharp) or a blur level (lyr 1..4) with the alpha that crossfades it into
+     * the next stronger level as you move away from the band. Each level doubles the blur, and each fifth of the feather
+     * takes one step, measured straight from the band's edge (not eased), so detail falls away steadily with distance.
+     * Outside the frame the sharp original stays.
      */
     val TILT_LAYER get() = COMMON + """
 uniform float lyr;
 half4 main(float2 p) {
     float4 c = px(p);
-    float t = inFrame(p) ? maskSoft(p) * 3.0 : 0.0;
+    float2 d = (uvOf(p) - msk.xy) * float2(res.x / res.y, 1.0);
+    float u = clamp((abs(dot(d, float2(-sin(msk.z), cos(msk.z)))) - msz.x) / bandFeather(), 0.0, 1.0);
+    float t = inFrame(p) && msk.w > 0.5 ? u * 5.0 : 0.0;
     return half4(c * (1.0 - clamp(t - lyr, 0.0, 1.0)));
 }
 """
