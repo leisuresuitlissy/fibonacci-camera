@@ -92,7 +92,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private lateinit var hud: FrameLayout
     private lateinit var hudStack: LinearLayout
     private lateinit var pill: TextView
-    private lateinit var nice: TextView
     private lateinit var header: FrameLayout
     private lateinit var doubleBtn: LinearLayout
     private lateinit var doubleIcon: ImageView
@@ -458,14 +457,10 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutFrame() }
         root.addView(stage, lp(0, 0))
 
-        // messages under the header: coaching, "Nice" (double exposure progress is on the Double button's label)
+        // messages under the header: coaching (double exposure progress is on the Double button's label)
         hudStack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         pill = text("", 12f, T.IVORY, T.medium).apply { setPadding(dpi(14f), dpi(8f), dpi(14f), dpi(8f)); visibility = View.GONE }
         hudStack.addView(pill, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dpi(8f) })
-        nice = text("Nice", 12f, T.AMBER, T.semibold).apply {
-            setPadding(dpi(14f), dpi(8f), dpi(14f), dpi(8f)); visibility = View.GONE
-            background = pill(T.alpha(T.CARBON, 0.85f), dp(16f), T.AMBER, dpi(1f))
-        }
         root.addView(hudStack, lp(0, 0))
 
         // header (Figma Camera / Header): Double exposure on the left (Coach lives in Settings); Flash on the right
@@ -493,10 +488,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         flashBtn.addView(flashAuto, lp(wrap, wrap, Gravity.BOTTOM or Gravity.END).apply { rightMargin = dpi(6f); bottomMargin = dpi(5f) })
         header.addView(flashBtn, lp(dpi(32f), dpi(32f), Gravity.END or Gravity.CENTER_VERTICAL))
         root.addView(header, lp(0, 0))
-        // "Nice" keeps its centred x; its vertical centre follows the flash button's, wherever the header lands
-        root.addView(nice, lp(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        val keepNiceLevel = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignNiceWithFlash() }
-        nice.addOnLayoutChangeListener(keepNiceLevel); header.addOnLayoutChangeListener(keepNiceLevel); flashBtn.addOnLayoutChangeListener(keepNiceLevel)
 
         // zoom (Figma Camera / Zoom), over the bottom of the viewfinder
         zoomRow = LinearLayout(this).apply {
@@ -784,13 +775,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         firstUri = null; ghostBmp = null
         prefs.edit().remove("firstUri").apply()
         syncDoubleBtn(); applyGhost()
-    }
-
-    /** Puts the vertical centre of "Nice" on the vertical centre of the flash button. */
-    private fun alignNiceWithFlash() {
-        if (nice.height == 0 || flashBtn.height == 0) return
-        val flashMid = header.top + flashBtn.top + flashBtn.height / 2f
-        nice.translationY = flashMid - nice.height / 2f - nice.top
     }
 
     private fun flashLabel(): String = when {
@@ -1489,12 +1473,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (art != ArtMode.OFF) { val fp = liveFocus(); if (Geo.dist(fp, lastFocus) > 0.004f) applyLiveArt() }
     }
 
-    /** A brief "Nice" when the subject lands; never shown while the subject is lost. */
-    private fun showNice() {
-        nice.animate().cancel()
-        nice.alpha = 1f; nice.visibility = View.VISIBLE
-        nice.animate().alpha(0f).setStartDelay(900).setDuration(350).withEndAction { nice.visibility = View.GONE }.start()
-    }
 
     private fun buzz() = Haptics.confirm(overlay)
 
@@ -1785,13 +1763,12 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             val fr = overlay.guideFrame; val st = trackState; val p = overlay.target
             if (st == null || p == null || st.lost || fr.isEmpty) {
                 aligned = false
-                if (st?.lost == true && nice.visibility == View.VISIBLE) { nice.animate().cancel(); nice.visibility = View.GONE }
                 return
             }
             val best = Geo.nearestGoal(guide, fr, quadrant, triFlip, p, align) ?: run { aligned = false; return }
             val d = Geo.dist(p, best)
             val r = max(dp(14f), 0.045f * min(fr.width(), fr.height()))
-            if (!aligned && d < r) { aligned = true; buzz(); showNice() } else if (aligned && d > r * 1.8f) aligned = false
+            if (!aligned && d < r) { aligned = true; buzz() } else if (aligned && d > r * 1.8f) aligned = false
             return
         }
         val fr = overlay.guideFrame
