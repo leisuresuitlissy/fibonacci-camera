@@ -35,7 +35,7 @@ class PhotoSelectionTest {
     }
 
     @Test fun notDeletedListsSurvivorsOnly() {
-        assertEquals(listOf(2L), PhotoSelection.notDeleted(listOf(1, 2), setOf(2, 3)))
-        assertEquals(emptyList<Long>(), PhotoSelection.notDeleted(listOf(1, 2), setOf(3)))
+        assertEquals(listOf(2L), PhotoSelection.notDeleted(listOf(1L, 2L), setOf(2L, 3L)))
+        assertEquals(emptyList<Long>(), PhotoSelection.notDeleted(listOf(1L, 2L), setOf(3L)))
     }
 }

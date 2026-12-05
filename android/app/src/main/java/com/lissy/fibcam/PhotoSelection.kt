@@ -26,7 +26,7 @@ class PhotoSelection {
 
     companion object {
         /** The ids asked to be deleted that are still in the gallery afterwards. */
-        fun notDeleted(asked: Collection<Long>, stillThere: Collection<Long>): List<Long> {
+        fun <K> notDeleted(asked: Collection<K>, stillThere: Collection<K>): List<K> {
             val there = stillThere.toSet()
             return asked.filter { it in there }
         }

@@ -1,0 +1,34 @@
+package com.lissy.fibcam
+
+/**
+ * Which gallery files are Crooked Light's own, for the default gallery grid. Plain Kotlin so it can be unit tested.
+ *
+ * A folder alone isn't enough, since other apps can write into it. A file counts only when it sits in one of the
+ * app's folders AND carries a mark only this app writes:
+ *  - camera shots, Look copies and double exposures are named FIB_yyyyMMdd_HHmmss…;
+ *  - Edit a copy names its saves "<original name>_[double_]<crop>[_<look>]_HHmmss.jpg", whatever the original was;
+ *  - Android lists the app as the file's owner (anything saved since this install);
+ *  - the EXIF Software tag says Crooked Light (edited copies since 22 Nov).
+ */
+object AppPhotos {
+    /** Where the app has saved: the folder kept from the Fibonacci Camera days, and the newer Crooked Light one. */
+    val FOLDERS = listOf("Pictures/Fibonacci Camera", "Pictures/Crooked Light")
+    /** Folder names Lissy has seen app photos in. Nothing in the app's history writes them, so they still need a mark. */
+    val OTHER_FOLDER_NAMES = listOf("Crooked_Light_Updated", "Crooked_Light_Photo_Selections")
+
+    private val editName = Regex("""^.+_(double_)?(phi|original|\d+x\d+)(_[a-z0-9-]+)?_\d{6}\.jpe?g$""", RegexOption.IGNORE_CASE)
+
+    fun inAppFolder(relativePath: String?): Boolean {
+        val p = relativePath?.trim('/') ?: return false
+        return p in FOLDERS || p.substringAfterLast('/') in OTHER_FOLDER_NAMES
+    }
+
+    /** The cheap marks, from MediaStore columns alone. */
+    fun hasNameMark(name: String?): Boolean = name != null && (name.startsWith("FIB_") || editName.matches(name))
+
+    fun isSoftwareMark(software: String?): Boolean =
+        software != null && (software.startsWith("Crooked Light") || software.startsWith("Fibonacci"))
+
+    fun isAppPhoto(relativePath: String?, name: String?, ownedByApp: Boolean, software: () -> String? = { null }): Boolean =
+        inAppFolder(relativePath) && (hasNameMark(name) || ownedByApp || isSoftwareMark(software()))
+}

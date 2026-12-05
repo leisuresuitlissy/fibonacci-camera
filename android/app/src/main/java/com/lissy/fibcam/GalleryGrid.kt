@@ -32,7 +32,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * The gallery behind the picture-plus button: every photo the app can see, newest first, in a grid.
+ * The Crooked Light gallery behind the button left of the shutter: the app's own photos, newest first (see
+ * [AppPhotos] for what counts). "Choose from device" opens Android's multi-select picker; the photos picked there
+ * are shown on their own, for this visit only, and never join the Crooked Light grid.
  * Tap ticks a photo, tap again unticks it. Share / Edit / Delete act on the ticked photos, using the same
  * icons, labels and order as the single-photo viewer. The grid only reads: ticking never imports, copies
  * or files anything. What it can see is whatever MediaStore lists for this app's current photo access.
@@ -45,13 +47,18 @@ class GalleryGrid(
     private val onEdit: (Uri) -> Unit,
     private val onDelete: (List<Uri>) -> Unit,
     private val onClose: () -> Unit,
+    private val onChooseFromDevice: () -> Unit,
     canAskForMore: Boolean,
     private val onAskForMore: () -> Unit,
 ) : FrameLayout(ctx) {
 
     class Item(val id: Long, val uri: Uri)
 
-    private var items: List<Item> = emptyList()
+    private var own: List<Item> = emptyList()
+    /** Photos chosen with "Choose from device", while they're on screen. Never mixed into [own]. */
+    private var picked: List<Item>? = null
+    private var pickRound = 0L
+    private val items: List<Item> get() = picked ?: own
     val selection = PhotoSelection()
 
     private val main = Handler(Looper.getMainLooper())
@@ -76,6 +83,8 @@ class GalleryGrid(
     private val editAction: View
     private val barH: Int
     private val more: TextView
+    private val device: LinearLayout
+    private val gridTop: Int
 
     init {
         setBackgroundColor(Color.BLACK); isClickable = true
@@ -92,26 +101,37 @@ class GalleryGrid(
             adapter = Adapter()
             setOnItemClickListener { _, _, pos, _ -> items.getOrNull(pos)?.let { tap(it) } }
         }
-        addView(grid, FrameLayout.LayoutParams(match, match).apply { topMargin = insetTop + dpi(56f) })
+        gridTop = insetTop + dpi(56f)
+        addView(grid, FrameLayout.LayoutParams(match, match).apply { topMargin = gridTop })
 
-        empty = context.text("No photos to show", 14f, T.SUBTLE, T.regular).apply { gravity = Gravity.CENTER; visibility = View.GONE }
+        empty = context.text("No Crooked Light photos yet", 14f, T.SUBTLE, T.regular).apply { gravity = Gravity.CENTER; visibility = View.GONE }
         addView(empty, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
 
         topIcon = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_back); scaleType = ImageView.ScaleType.CENTER; contentDescription = "Back to camera"
-            setOnClickListener { if (!selection.isEmpty) { selection.clear(); refresh() } else onClose() }
+            setOnClickListener { if (!backPressed()) onClose() }
         }
         addView(topIcon, FrameLayout.LayoutParams(dpi(48f), dpi(48f)).apply { topMargin = insetTop + dpi(4f); leftMargin = dpi(6f) })
         title = context.text("Select photos", 16f, T.IVORY, T.medium)
         addView(title, FrameLayout.LayoutParams(wrap, dpi(48f)).apply { topMargin = insetTop + dpi(4f); leftMargin = dpi(60f) }.also { title.gravity = Gravity.CENTER_VERTICAL })
 
-        // without full photo access: Android's own prompt again, to allow all photos or pick more
-        more = context.text("Choose photos", 14f, T.AMBER, T.medium).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(12f), 0, dpi(16f), 0); contentDescription = "Choose which photos Crooked Light can see"
+        // Choose from device: Android's multi-select picker, for photos outside the Crooked Light gallery
+        device = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(12f), 0, dpi(16f), 0)
+            contentDescription = "Choose from device"
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_import) }, LinearLayout.LayoutParams(dpi(20f), dpi(20f)))
+            addView(context.text("Choose from device", 13f, T.IVORY, T.medium), LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dpi(6f) })
+            setOnClickListener { onChooseFromDevice() }
+        }
+        addView(device, FrameLayout.LayoutParams(wrap, dpi(48f), Gravity.END).apply { topMargin = insetTop + dpi(4f) })
+
+        // without full photo access, app photos from before a reinstall are hidden: Android's prompt again
+        more = context.text("Allow photo access to include older Crooked Light photos", 13f, T.AMBER, T.medium).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16f), 0, dpi(16f), 0); contentDescription = "Allow photo access to include older Crooked Light photos"
             setOnClickListener { onAskForMore() }
             visibility = if (canAskForMore) View.VISIBLE else View.GONE
         }
-        addView(more, FrameLayout.LayoutParams(wrap, dpi(48f), Gravity.END).apply { topMargin = insetTop + dpi(4f) })
+        addView(more, FrameLayout.LayoutParams(match, dpi(40f)).apply { topMargin = gridTop })
 
         // the action bar: built exactly like the viewer's (Share, Edit, Delete; 24dp icon, 12dp label)
         bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(T.CARBON); isClickable = true }
@@ -134,42 +154,61 @@ class GalleryGrid(
 
     /** The ticked photos, in the order they appear in the grid (newest first). */
     fun selectedUris(): List<Uri> = items.filter { selection.contains(it.id) }.map { it.uri }
-    fun idOf(uri: Uri): Long? = items.firstOrNull { it.uri == uri }?.id ?: runCatching { ContentUris.parseId(uri) }.getOrNull()
 
-    /** Back: an active selection is cleared first; returns false when there was nothing to clear. */
+    /** Back: clears an active selection first, then leaves the device photos for the Crooked Light grid. False = nothing left to step out of. */
     fun backPressed(): Boolean {
-        if (selection.isEmpty) return false
-        selection.clear(); refresh(); return true
+        if (!selection.isEmpty) { selection.clear(); refresh(); return true }
+        if (picked != null) { picked = null; changed(); return true }
+        return false
     }
 
-    /** Re-reads the gallery. Ticks survive for photos that are still there. [then] gets the ids now present. */
-    fun reload(then: ((Set<Long>) -> Unit)? = null) {
-        queryIo.execute {
-            val found = query(context)
-            main.post {
-                items = found; loaded = true
-                selection.keepOnly(found.map { it.id })
-                (grid.adapter as BaseAdapter).notifyDataSetChanged()
-                refresh()
-                then?.invoke(found.mapTo(HashSet()) { it.id })
-            }
-        }
+    /** Photos from Android's picker: shown on their own, already ticked, ready for Share / Edit / Delete. Nothing is copied. */
+    fun showPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        pickRound++
+        picked = uris.distinct().mapIndexed { i, u -> Item(-(pickRound * 100_000 + i + 1), u) }    // negative: never a MediaStore id
+        selection.clear(); picked!!.forEach { selection.toggle(it.id) }
+        changed()
     }
+
+    /** Re-reads what's on screen. Ticks survive for photos that are still there. [then] gets the photos now present. */
+    fun reload(then: ((Set<Uri>) -> Unit)? = null) {
+        val chosen = picked
+        try {
+            queryIo.execute {
+                val found = if (chosen != null) chosen.filter { exists(context, it.uri) } else query(context)
+                main.post {
+                    if (chosen != null) { if (picked === chosen) picked = found } else own = found
+                    loaded = true
+                    selection.keepOnly(items.map { it.id })
+                    changed()
+                    then?.invoke(found.mapTo(HashSet()) { it.uri })
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) { }
+    }
+
+    private fun changed() { (grid.adapter as BaseAdapter).notifyDataSetChanged(); refresh() }
 
     private fun tap(item: Item) { selection.toggle(item.id); refresh() }
 
     private fun refresh() {
         val n = selection.size
-        title.text = if (n == 0) "Select photos" else "$n selected"
+        val fromDevice = picked != null
+        title.text = if (n > 0) "$n selected" else if (fromDevice) "From device" else "Select photos"
         topIcon.setImageResource(if (n == 0) R.drawable.ic_back else R.drawable.ic_close)
-        topIcon.contentDescription = if (n == 0) "Back to camera" else "Clear selection"
-        more.visibility = if (askable && n == 0) View.VISIBLE else View.GONE
+        topIcon.contentDescription = if (n > 0) "Clear selection" else if (fromDevice) "Back to Crooked Light gallery" else "Back to camera"
+        device.visibility = if (n == 0 && !fromDevice) View.VISIBLE else View.GONE
+        val note = askable && n == 0 && !fromDevice
+        more.visibility = if (note) View.VISIBLE else View.GONE
+        (grid.layoutParams as FrameLayout.LayoutParams).let { l -> val t = gridTop + if (note) dpi(40f) else 0; if (l.topMargin != t) { l.topMargin = t; grid.layoutParams = l } }
         bar.visibility = if (selection.bar == PhotoSelection.Bar.HIDDEN) View.GONE else View.VISIBLE
         val single = selection.bar == PhotoSelection.Bar.SINGLE
         editAction.isEnabled = single
         editAction.alpha = if (single) 1f else 0.38f
         editAction.contentDescription = if (single) "Edit" else "Edit, select one photo to edit"
         grid.setPadding(0, 0, 0, if (n == 0) insetBottom else barH)
+        empty.text = if (fromDevice) "Those photos aren't available any more" else "No Crooked Light photos yet"
         empty.visibility = if (loaded && items.isEmpty()) View.VISIBLE else View.GONE
         for (i in 0 until grid.childCount) (grid.getChildAt(i) as? Tile)?.invalidate()
     }
@@ -252,18 +291,37 @@ class GalleryGrid(
     }
 
     companion object {
-        /** Every image MediaStore lists for this app, newest first. Without photo access that is just the app's own. */
+        /**
+         * Crooked Light's own photos that Android lets the app see, newest first, each once. Without photo access
+         * that's what the app saved since this install; with it, older ones too.
+         */
         fun query(ctx: Context): List<Item> {
             val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val out = ArrayList<Item>()
+            val seen = HashSet<Long>()
+            val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+            val where = "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) OR " + AppPhotos.OTHER_FOLDER_NAMES.joinToString(" OR ") { "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" }
+            val args = (AppPhotos.FOLDERS.map { "$it/" } + AppPhotos.OTHER_FOLDER_NAMES.map { "%$it/" }).toTypedArray()
             runCatching {
-                ctx.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), null, null,
-                    "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC")?.use { c ->
-                    val col = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                    while (c.moveToNext()) { val id = c.getLong(col); out.add(Item(id, ContentUris.withAppendedId(base, id))) }
+                ctx.contentResolver.query(base, cols, where, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC")?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val uri = ContentUris.withAppendedId(base, id)
+                        val mine = AppPhotos.isAppPhoto(c.getString(2), c.getString(1), c.getString(3) == ctx.packageName) { software(ctx, uri) }
+                        if (mine && seen.add(id)) out.add(Item(id, uri))
+                    }
                 }
             }
             return out
         }
+
+        /** The EXIF Software tag, read only for unmarked files in the app's folders. */
+        private fun software(ctx: Context, uri: Uri): String? = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it).getAttribute(android.media.ExifInterface.TAG_SOFTWARE) }
+        }.getOrNull()
+
+        fun exists(ctx: Context, uri: Uri): Boolean = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { it.moveToFirst() } ?: false
+        }.getOrDefault(false)
     }
 }

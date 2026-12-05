@@ -227,6 +227,11 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         galleryView?.let { it.setCanAskForMore(!fullPhotoAccess()); it.reload() } ?: showGallery()
     }
 
+    /** "Choose from device" in the gallery grid: Android's multi-select picker. Cancelling just returns to the grid. */
+    private val pickDevice = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        if (uris.isNotEmpty()) galleryView?.showPicked(uris)
+    }
+
     /** Android's consent prompt for deleting gallery photos the app doesn't own. */
     private val askGalleryDelete = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         val asked = galleryDeleting; galleryDeleting = null
@@ -599,7 +604,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             setOnLongClickListener { pickFromLibrary(); true }
         }
         bar.addView(thumb, lp(dpi(44f), dpi(44f)))
-        val importBtn = roundIcon(R.drawable.ic_import, 44f, "Import a photo") {
+        val importBtn = roundIcon(R.drawable.ic_gallery, 44f, "Crooked Light gallery") {
             if (double && firstUri == null) pickFirst.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) else openGallery()
         }
         bar.addView(importBtn)
@@ -2086,6 +2091,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             onEdit = { openCrop(it) },                 // the grid stays open with the tick; the editor saves as it always does
             onDelete = { confirmGalleryDelete(it) },
             onClose = { closeGallery() },
+            onChooseFromDevice = { pickDevice.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             canAskForMore = !fullPhotoAccess(),
             onAskForMore = { askPhotos.launch(photoPermissions()) })
         root.addView(g, lp(match, match))
@@ -2124,21 +2130,37 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
      * Photos the app saved itself go straight away. If any belong to the gallery (another app, or from before a
      * reinstall), Android's own prompt covers the whole selection, so cancelling it keeps every photo.
      */
-    private fun galleryDelete(uris: List<Uri>) {
+    private fun galleryDelete(picked: List<Uri>) {
         saveExecutor.execute {
+            // photos from "Choose from device" come as picker links, which can't be deleted: find the gallery item behind each.
+            // One the app can't see (no photo access to it, or a cloud-only photo) stays, and the result says so.
+            val uris = picked.mapNotNull { if (isPickerUri(it)) galleryItemFor(it) else it }
+            if (uris.isEmpty()) { runOnUiThread { afterGalleryDelete(picked) }; return@execute }
             val others = uris.filter { owner(it) != packageName }
             if (others.isNotEmpty() && Build.VERSION.SDK_INT >= 30) {
                 val req = runCatching { MediaStore.createDeleteRequest(contentResolver, uris) }.getOrNull()
                 runOnUiThread {
-                    if (req == null) afterGalleryDelete(uris)
-                    else { galleryDeleting = uris; askGalleryDelete.launch(androidx.activity.result.IntentSenderRequest.Builder(req.intentSender).build()) }
+                    if (req == null) afterGalleryDelete(picked)
+                    else { galleryDeleting = picked; askGalleryDelete.launch(androidx.activity.result.IntentSenderRequest.Builder(req.intentSender).build()) }
                 }
             } else {
                 for (u in uris) runCatching { contentResolver.delete(u, null, null) }     // Android 10: others' photos can't be deleted here
-                runOnUiThread { afterGalleryDelete(uris) }
+                runOnUiThread { afterGalleryDelete(picked) }
             }
         }
     }
+
+    private fun isPickerUri(u: Uri) = u.authority == MediaStore.AUTHORITY && u.pathSegments.any { it.startsWith("picker") }
+
+    /** The gallery item a picker link stands for, only if the app can see it and its name and size match. */
+    private fun galleryItemFor(p: Uri): Uri? = runCatching {
+        val id = p.lastPathSegment?.toLongOrNull() ?: return@runCatching null
+        val m = android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        fun info(u: Uri) = contentResolver.query(u, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) to c.getLong(1) else null }
+        val a = info(p); val b = info(m)
+        if (a != null && a == b) m else null
+    }.getOrNull()
 
     private fun owner(u: Uri): String? = runCatching {
         contentResolver.query(u, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
@@ -2147,24 +2169,28 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     /** Reads back what's really gone: the grid and the last-photo thumbnail follow the result, failures stay ticked and visible. */
     private fun afterGalleryDelete(asked: List<Uri>) {
         val g = galleryView
-        val askedIds = asked.mapNotNull { runCatching { android.content.ContentUris.parseId(it) }.getOrNull() }
-        fun conclude(present: Set<Long>) {
-            val failed = PhotoSelection.notDeleted(askedIds, present)
-            val gone = askedIds.toSet() - failed.toSet()
-            fun idOf(u: Uri?) = u?.let { runCatching { android.content.ContentUris.parseId(it) }.getOrNull() }
-            val shown = shownPhoto()
-            if (idOf(shown) in gone) clearLast()
-            else if (idOf(lastUri) in gone) { lastUri = shown; prefs.edit().putString("lastUri", shown?.toString()).apply(); loadThumb() }
-            val done = gone.size
+        fun conclude(present: Set<Uri>) {
+            val failed = PhotoSelection.notDeleted(asked, present)
+            val done = asked.size - failed.size
+            saveExecutor.execute {
+                val shown = shownPhoto()
+                val shownGone = shown != null && !GalleryGrid.exists(this, shown)
+                val lastGone = lastUri != null && !GalleryGrid.exists(this, lastUri!!)
+                runOnUiThread {
+                    if (shownGone) clearLast()
+                    else if (lastGone) { lastUri = shown; prefs.edit().putString("lastUri", shown?.toString()).apply(); loadThumb() }
+                }
+            }
             val msg = when {
                 failed.isEmpty() -> if (done == 1) "Photo deleted" else "$done photos deleted"
                 done == 0 -> if (failed.size == 1) "That photo couldn't be deleted." else "Those photos couldn't be deleted."
                 else -> "$done deleted. ${failed.size} couldn't be deleted and ${if (failed.size == 1) "is" else "are"} still selected."
             }
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            val hint = if (failed.any { isPickerUri(it) }) " Android only lets Crooked Light delete device photos it has access to." else ""
+            Toast.makeText(this, msg + hint, Toast.LENGTH_LONG).show()
         }
         if (g != null) g.reload { conclude(it) }
-        else saveExecutor.execute { val present = GalleryGrid.query(this).mapTo(HashSet()) { it.id }; runOnUiThread { conclude(present) } }
+        else saveExecutor.execute { val present = asked.filterTo(HashSet()) { GalleryGrid.exists(this, it) }; runOnUiThread { conclude(present) } }
     }
 
     private fun pickFromLibrary() {
