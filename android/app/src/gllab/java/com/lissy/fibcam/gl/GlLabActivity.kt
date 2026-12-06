@@ -94,7 +94,8 @@ class GlLabActivity : ComponentActivity() {
         if (intent?.getStringExtra("glAuto") == "shoot") glView.postDelayed({ shoot() }, 9000)
     }
 
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+    override fun onRequestPermissionsResult(rc: Int, p: Array<String>, r: IntArray) {
+        super.onRequestPermissionsResult(rc, p, r)
         if (r.firstOrNull() == PackageManager.PERMISSION_GRANTED) bindCamera()
     }
     override fun onResume() { super.onResume(); glView.onResume() }
