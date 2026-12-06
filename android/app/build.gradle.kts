@@ -36,17 +36,17 @@ android {
         create("direct") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "true") }
         create("play") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "false") }
         // Crooked Light GL (gl-looks-prototype branch only): the full app with every Look on OpenGL ES, installed as
-        // its own app next to Crooked Light (own id, name, photo folder, download and updater), never over it.
+        // its own app next to Crooked Light (own id, name, photo folder and download), never over it.
         // The reference build it matches is in gl-reference.txt. Its version code stays above the prototype's (1..3).
         create("gllab") {
             dimension = "distribution"; applicationIdSuffix = ".gl"
             // Lissy's version label for the GL app; the code keeps climbing so every build installs over the last
             versionCode = 1000 + runNumber
             versionName = rootProject.file("gl-reference.txt").readLines().first { it.startsWith("gl-version=") }.substringAfter("=").trim()
-            buildConfigField("boolean", "UPDATER_ENABLED", "true")
+            // No self-updater (Google Play doesn't allow one, Lissy 6 Dec): no update checks, downloads or installs,
+            // no install permission, no file provider, no internet permission (src/gllab/AndroidManifest.xml).
+            buildConfigField("boolean", "UPDATER_ENABLED", "false")
             buildConfigField("boolean", "GL_LOOKS", "true")
-            buildConfigField("String", "UPDATE_MANIFEST", "\"${repoDownloads}gl-prototype/latest.json\"")
-            buildConfigField("String", "UPDATE_PREFIX", "\"${repoDownloads}gl-prototype/\"")
             buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light GL\"")
             buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Crooked Light GL prototype\"")
         }

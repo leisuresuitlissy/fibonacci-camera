@@ -1,16 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Crooked Light GL: the full app (MainActivity is its launcher, labelled by app_name = "Crooked Light GL"),
-     with the in-app updater like the direct build. ${applicationId} keeps its file provider apart from the
-     original app's, so both stay installed side by side. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application>
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.updates"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
-        </provider>
-    </application>
+<!-- Crooked Light GL: the full app (MainActivity is its launcher, labelled by app_name = "Crooked Light GL").
+     No self-updater, as Google Play requires: the internet permission (used only to ask GitHub for updates) is
+     removed, and there is no install-packages permission or update file provider. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 </manifest>

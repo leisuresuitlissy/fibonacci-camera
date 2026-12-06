@@ -2,7 +2,7 @@ name: Crooked Light GL
 # Branch gl-looks-prototype only. Builds Crooked Light GL (com.lissy.fibcam.gl), the full app with every Look on
 # OpenGL ES, checks it on Android 10, 11, 12, 13 and 15 emulators (live Looks, real shots, the editor, both apps side
 # by side, OpenGL vs AGSL on the same pictures), and publishes it to its own release tag (gl-prototype): the APK at a
-# fixed address (the QR code) and latest.json for the GL app's updater. Never touches main, android-latest,
+# fixed address (the QR code). No self-updater. Never touches main, android-latest,
 # android-ui-check or looklab.
 on:
   push:
@@ -44,20 +44,13 @@ jobs:
           NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" apk-info.txt)
           grep -q "name='com.lissy.fibcam.gl'" apk-info.txt
           grep -q "application-label:'Crooked Light GL'" apk-info.txt
-          SHA=$(sha256sum $APK | cut -d' ' -f1)
-          URL="https://github.com/${{ github.repository }}/releases/download/gl-prototype/$APK"
-          python3 - "$CODE" "$NAME" "$URL" "$SHA" <<'PY'
-          import json, sys, datetime
-          code, name, url, sha = sys.argv[1:]
-          notes = ["Crooked Light GL: every Look on OpenGL ES, live and saved, Android 10 and newer.",
-                   "Matches Crooked Light 0.2.85; Plastic's light leaks as in 0.2.80."]
-          json.dump({"versionCode": int(code), "versionName": name, "downloadUrl": url, "releaseNotes": notes,
-                     "releaseDate": datetime.date.today().isoformat(), "minSdk": 29, "sha256": sha}, open("latest.json", "w"), indent=2)
-          PY
-          cat latest.json
+          # Play-compliant: no install-packages or internet permission, no update provider
+          $AAPT dump permissions $APK | tee -a apk-info.txt
+          if grep -q "REQUEST_INSTALL_PACKAGES\|android.permission.INTERNET" apk-info.txt; then echo "updater permissions still in the APK"; exit 1; fi
+          $AAPT dump xmltree $APK --file AndroidManifest.xml | grep -c "provider" | sed 's/^/providers: /' | tee -a apk-info.txt
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        with: { name: apk, path: "crooked-light-gl-prototype.apk\nlatest.json\napk-info.txt" }
+        with: { name: apk, path: "crooked-light-gl-prototype.apk\napk-info.txt" }
 
   emulator:
     needs: build
@@ -113,7 +106,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dl, merge-multiple: true }
-      - run: rm -f dl/*.apk dl/latest.json && ls -la dl
+      - run: rm -f dl/*.apk && ls -la dl
       - uses: ncipollo/release-action@v1
         with:
           tag: gl-checks
