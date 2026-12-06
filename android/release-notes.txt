@@ -1,6 +1,6 @@
-Now called Crooked Light, with the new camera design
-Look thumbnails, one adjustment at a time, Follow guide pinned beside them
-New controls: Holga grain, Cross process contrast, Instant texture, Tilt shift depth
-Spiral and triangle orientations as picture choices
-Exposure dial from −2 to +2 EV with reset
-Settings: save original copy, remember my settings, haptics, guide opacity
+Crooked Light: the new camera design, with 15 Looks
+Gallery grid for your Crooked Light photos, with Share, Edit and Delete; swipe between shots in the viewer
+New photos save to the Crooked Light album, with the Look and guide recorded in each photo
+Focus on guide: a switch on each Look's Depth tab
+Plastic: natural skin tones and stronger light leaks. Tilt Shift: a truer miniature effect
+Double exposure: a labelled button and a simpler panel
