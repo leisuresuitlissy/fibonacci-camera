@@ -23,14 +23,32 @@ android {
     // direct: sideloaded beta builds with the in-app updater (the APK behind the QR code).
     // play:   for Google Play, where Play handles updates: no updater, no install permission.
     flavorDimensions += "distribution"
+    // The original app's own values; Crooked Light GL (gllab) overrides them below.
+    val repoDownloads = "https://github.com/leisuresuitlissy/fibonacci-camera/releases/download/"
+    defaultConfig {
+        buildConfigField("boolean", "GL_LOOKS", "false")
+        buildConfigField("String", "UPDATE_MANIFEST", "\"${repoDownloads}android-latest/latest.json\"")
+        buildConfigField("String", "UPDATE_PREFIX", "\"$repoDownloads\"")
+        buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light\"")
+        buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Fibonacci Camera\"")
+    }
     productFlavors {
         create("direct") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "true") }
         create("play") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "false") }
-        // PROTOTYPE (gl-looks-prototype branch only): the OpenGL ES Looks lab as its own app, installed next to
-        // Crooked Light instead of over it. No updater.
+        // Crooked Light GL (gl-looks-prototype branch only): the full app with every Look on OpenGL ES, installed as
+        // its own app next to Crooked Light (own id, name, photo folder, download and updater), never over it.
+        // The reference build it matches is in gl-reference.txt. Its version code stays above the prototype's (1..3).
         create("gllab") {
-            dimension = "distribution"; applicationIdSuffix = ".gl"; versionNameSuffix = "-gl"
-            buildConfigField("boolean", "UPDATER_ENABLED", "false")
+            dimension = "distribution"; applicationIdSuffix = ".gl"
+            val ref = rootProject.file("gl-reference.txt").readLines().first { it.startsWith("version=") }.substringAfter("=").trim()
+            versionCode = 1000 + runNumber
+            versionName = "$ref-gl.$runNumber"
+            buildConfigField("boolean", "UPDATER_ENABLED", "true")
+            buildConfigField("boolean", "GL_LOOKS", "true")
+            buildConfigField("String", "UPDATE_MANIFEST", "\"${repoDownloads}gl-prototype/latest.json\"")
+            buildConfigField("String", "UPDATE_PREFIX", "\"${repoDownloads}gl-prototype/\"")
+            buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light GL\"")
+            buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Crooked Light GL prototype\"")
         }
     }
 

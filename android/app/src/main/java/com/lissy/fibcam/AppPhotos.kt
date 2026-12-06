@@ -12,9 +12,9 @@ package com.lissy.fibcam
  */
 object AppPhotos {
     /** Where the app has saved: the folder kept from the Fibonacci Camera days, and the newer Crooked Light one. */
-    val FOLDERS = listOf("Pictures/Fibonacci Camera", "Pictures/Crooked Light")
+    val FOLDERS = listOf(BuildConfig.LEGACY_PHOTO_DIR, BuildConfig.PHOTO_DIR)   // Crooked Light GL: its own folders only
     /** Folder names Lissy has seen app photos in. Nothing in the app's history writes them, so they still need a mark. */
-    val OTHER_FOLDER_NAMES = listOf("Crooked_Light_Updated", "Crooked_Light_Photo_Selections")
+    val OTHER_FOLDER_NAMES = if (BuildConfig.GL_LOOKS) emptyList() else listOf("Crooked_Light_Updated", "Crooked_Light_Photo_Selections")
 
     private val editName = Regex("""^.+_(double_)?(phi|original|\d+x\d+)(_[a-z0-9-]+)?_\d{6}\.jpe?g$""", RegexOption.IGNORE_CASE)
 

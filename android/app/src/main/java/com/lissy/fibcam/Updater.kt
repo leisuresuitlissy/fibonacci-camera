@@ -22,9 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * and, if the user asks, a GET of the APK.
  */
 object Updater {
-    const val MANIFEST_URL = "https://github.com/leisuresuitlissy/fibonacci-camera/releases/download/android-latest/latest.json"
+    const val MANIFEST_URL = BuildConfig.UPDATE_MANIFEST   // Crooked Light GL: its own manifest on the gl-prototype release
     /** APKs are only ever accepted from this project's own GitHub releases. */
-    private const val ALLOWED_PREFIX = "https://github.com/leisuresuitlissy/fibonacci-camera/releases/download/"
+    private const val ALLOWED_PREFIX = BuildConfig.UPDATE_PREFIX   // Crooked Light GL: only its own release
     private const val AUTO_INTERVAL = 6L * 3600_000        // automatic checks at most every six hours
     private const val REMIND_AFTER = 48L * 3600_000         // "Not now" comes back after two days
 

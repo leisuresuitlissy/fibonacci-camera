@@ -350,7 +350,7 @@ class CropView(ctx: Context) : View(ctx) {
      */
     private fun drawArt(c: Canvas, b: Bitmap): Boolean {
         val r = recipe ?: return false
-        if (r.mode == ArtMode.OFF || Build.VERSION.SDK_INT < 33) return false
+        if (r.mode == ArtMode.OFF || !Art.supported) return false
         val w = cw * sk; val h = ch * sk
         if (w < 2f || h < 2f) return false
         val deg = sdeg
@@ -358,6 +358,7 @@ class CropView(ctx: Context) : View(ctx) {
         val local = Matrix(m).apply { postTranslate(-sc.x, -sc.y); postRotate(-deg); postTranslate(w / 2, h / 2) }
         val mask = renderMask(r)
         val fh = renderFactor(r)
+        if (Art.gl) return drawArtGl(c, b, r, w, h, deg, local, mask, fh)
         if (r.mode == ArtMode.TILT_SHIFT && c.isHardwareAccelerated) {
             val fx = tiltFx ?: TiltFx.create().also { tiltFx = it }
             if (fx != null) {
@@ -386,6 +387,42 @@ class CropView(ctx: Context) : View(ctx) {
     }
     private var tiltFx: TiltFx? = null
     private var tiltNode: RenderNode? = null
+
+    /**
+     * Crooked Light GL: the editor's Look preview through OpenGL (Art.render → GlOffscreen), built the way the saved
+     * copy is (EditRender.copy): the crop, straightened, on its render frame (Plastic's 3:4 around a square crop,
+     * edge pixels carried on), the Look over the whole frame, then only the crop drawn. Kept until something it
+     * depends on changes, so redraws for other reasons cost nothing.
+     */
+    private fun drawArtGl(c: Canvas, b: Bitmap, r: Recipe, w: Float, h: Float, deg: Float, local: Matrix, mask: FocusMask, fh: Float): Boolean {
+        val k = min(1f, 1600f / max(w, h * fh))
+        val tw = max(2, (w * k).roundToInt()); val th = max(2, (h * k).roundToInt())
+        val rh = if (fh > 1f) (th * fh).roundToInt() else th
+        val mv = FloatArray(9).also { local.getValues(it) }
+        val key = "${r.encode()}|${mask.encode()}|$tw|$th|$rh|${mv.joinToString(",")}|${System.identityHashCode(b)}|${b.generationId}"
+        if (key != glKey || glOut?.isRecycled != false) {
+            val src = Bitmap.createBitmap(tw, rh, Bitmap.Config.ARGB_8888)
+            Canvas(src).apply {
+                drawColor(android.graphics.Color.BLACK)
+                translate(0f, (rh - th) / 2f); scale(tw / w, th / h)
+                drawPaint(Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(local) } })
+            }
+            val out = try { Art.render(src, r, mask) } catch (e: Throwable) {
+                android.util.Log.e("CLGL", "editor preview ${r.mode.name}: ${e.message}")
+                src.recycle(); return false
+            }
+            if (out !== src) src.recycle()
+            glOut?.recycle(); glOut = out; glKey = key; glTop = (rh - th) / 2
+        }
+        val out = glOut ?: return false
+        c.save(); c.translate(sc.x, sc.y); c.rotate(deg); c.translate(-w / 2, -h / 2)
+        c.drawBitmap(out, android.graphics.Rect(0, glTop, out.width, glTop + th), RectF(0f, 0f, w, h), bmpPaint)
+        c.restore()
+        return true
+    }
+    private var glOut: Bitmap? = null
+    private var glKey = ""
+    private var glTop = 0
 
     // ---------------------------------------------------------------- touch
     private enum class Mode { NONE, MOVE, CORNER }

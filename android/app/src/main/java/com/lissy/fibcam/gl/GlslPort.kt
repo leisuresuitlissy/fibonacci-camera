@@ -3,7 +3,7 @@ package com.lissy.fibcam.gl
 import com.lissy.fibcam.ArtShaders
 
 /**
- * PROTOTYPE. Turns the app's AGSL Look source (ArtShaders, untouched) into GLSL ES 3.00 at runtime, so the
+ * Crooked Light GL: turns the app's AGSL Look source (ArtShaders, untouched) into GLSL ES 3.00 at runtime, so the
  * OpenGL path runs the very same Look code and tuning as the Android 13+ path. Same idea as
  * tools/gen_metal.py, but simpler: GLSL functions can read uniforms directly, so the helpers need no rewiring.
  *
@@ -114,6 +114,34 @@ out vec4 fragColor;
 void main() {
     vec2 uv = gl_FragCoord.xy / outSize;
     fragColor = vec4(texture(cam, (xf * vec4(uv, 0.0, 1.0)).xy).rgb, 1.0);
+}
+"""
+
+    /**
+     * The live viewfinder's first pass: the camera frame upright (as [CAMERA]) with the first exposure of a double
+     * exposure laid over it exactly as the viewfinder's ImageView does it: scaled to cover the frame and centred
+     * (CENTER_CROP), blended with Blend's mode at Blend's opacity. Skia's blend formulas against an opaque
+     * picture all reduce to mix(base, f(top, base), opacity). blend: 0 Normal, 1 Screen, 2 Lighten, 3 Multiply.
+     */
+    const val CAMERA_GHOST = "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision highp float;\n" + """
+uniform samplerExternalOES cam;
+uniform mat4 xf;
+uniform vec2 outSize;
+uniform sampler2D ghost;
+uniform int ghostOn;
+uniform vec4 ghostXf;   // output uv (y down) to the first exposure's uv: scale xy, offset zw
+uniform int blend;
+uniform float strength;
+out vec4 fragColor;
+void main() {
+    vec2 uv = gl_FragCoord.xy / outSize;
+    vec3 d = texture(cam, (xf * vec4(uv, 0.0, 1.0)).xy).rgb;
+    if (ghostOn == 1) {
+        vec3 s = texture(ghost, uv * ghostXf.xy + ghostXf.zw).rgb;
+        vec3 f = blend == 1 ? s + d - s * d : (blend == 2 ? max(s, d) : (blend == 3 ? s * d : s));
+        d = mix(d, f, strength);
+    }
+    fragColor = vec4(d, 1.0);
 }
 """
 

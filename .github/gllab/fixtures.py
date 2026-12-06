@@ -1,4 +1,4 @@
-# PROTOTYPE fixtures and render list for the OpenGL vs AGSL comparison (gl-lab.yml).
+# Crooked Light GL: fixtures and render list for the OpenGL vs AGSL comparison (gl-lab.yml).
 import os, sys, glob, subprocess
 from PIL import Image, ImageDraw, ImageFont
 lab = sys.argv[1]
@@ -34,19 +34,37 @@ for i in range(0, 400, 8): dr.line([(400 + i, 700), (400 + i, 900)], fill=(255, 
 im.save(os.path.join(lab, "orient.png"))
 
 have = set(os.listdir(lab))
-photos = [f for f in ["k04.png", "k07.png", "k13.png", "k23.png"] if f in have]
+photos = [f for f in ["k04.png", "k23.png"] if f in have]
+# Every Look and its controls (slot, label), as ArtMode.controls lists them in the reference build (0.2.85).
+LOOKS = {
+    "TILT_SHIFT": [0, 1, 2, 3, 4, 8, 7], "HOLGA": [0, 2, 8, 3, 6, 4], "PINHOLE": [0, 1, 8, 4],
+    "GRAINY_FILM": [0, 1, 2, 3, 8, 4], "CROSS_PROCESS": [0, 1, 2, 8, 4], "DREAM_LENS": [0, 1, 2, 8, 4],
+    "INFRARED": [0, 1, 8, 4], "CYANOTYPE": [0, 1, 2, 8, 4], "BLEACH_BYPASS": [0, 1, 2, 8, 4],
+    "KINO": [0, 1, 2, 3, 8, 4], "EXPIRED": [0, 1, 2, 8, 4], "REDSCALE": [0, 1, 2, 8, 4],
+    "SOLARISED": [0, 1, 2, 3, 8, 4], "INSTANT": [0, 1, 2, 6, 8, 4],
+}
 lines = []
-for f in ["desk.png", "orient.png"] + photos:
-    lines.append(f"HOLGA__{f[:-4]}__def|{f}|HOLGA|")
-    lines.append(f"TILT_SHIFT__{f[:-4]}__def|{f}|TILT_SHIFT|")
-for tag, kv in [("i100", "0=100"), ("soft100", "2=100"), ("depth0", "4=0"), ("depth100", "4=100"), ("leakcool", "5=2"),
-                ("leakmixed", "5=4"), ("leaks100", "3=100"), ("sat0", "6=0"), ("vig100", "8=100")]:
-    lines.append(f"HOLGA__desk__{tag}|desk.png|HOLGA|{kv}")
-for tag, kv in [("i100", "0=100"), ("i25", "0=25"), ("diag", "3=70"), ("lowband", "1=62"), ("narrowsoft", "2=20,4=100"),
-                ("depth100", "7=100"), ("depth0", "7=0"), ("vig100", "8=100")]:
-    lines.append(f"TILT_SHIFT__desk__{tag}|desk.png|TILT_SHIFT|{kv}")
-for f in ["deskbig.jpg"]:
-    lines.append(f"HOLGA__deskbig__def|{f}|HOLGA|")
-    lines.append(f"TILT_SHIFT__deskbig__def|{f}|TILT_SHIFT|")
+for m, slots in LOOKS.items():
+    for f in ["desk.png", "orient.png"] + photos:
+        lines.append(f"{m}__{f[:-4]}__def|{f}|{m}|")
+    for sl in slots:
+        for pct in (0, 100):
+            lines.append(f"{m}__desk__s{sl}_{pct}|desk.png|{m}|{sl}={pct}")
+    lines.append(f"{m}__desk__all100|desk.png|{m}|" + ",".join(f"{sl}=100" for sl in slots))
+    if m in ("HOLGA", "TILT_SHIFT"): lines.append(f"{m}__deskbig__def|deskbig.jpg|{m}|")
+# Plastic's leak styles (values[5]: 0 off .. 5 random) and Expired's colour shifts
+for i, n in enumerate(["off", "warm", "cool", "neutral", "mixed", "random"]):
+    lines.append(f"HOLGA__desk__leak_{n}|desk.png|HOLGA|5={i}")
+    lines.append(f"HOLGA__k23__leak_{n}_full|k23.png|HOLGA|5={i},3=100" if "k23.png" in have else f"HOLGA__orient__leak_{n}_full|orient.png|HOLGA|5={i},3=100")
+for i, n in enumerate(["warm", "magenta", "cool", "random"]):
+    lines.append(f"EXPIRED__desk__colour_{n}|desk.png|EXPIRED|5={i}")
+# Tilt Shift: an angled, off-centre band (Focus 30%, Angle 75% = +22.5 degrees), narrow and soft, wide and hard
+lines.append("TILT_SHIFT__desk__angled_offcentre|desk.png|TILT_SHIFT|1=30,3=75")
+lines.append("TILT_SHIFT__orient__angled_offcentre|orient.png|TILT_SHIFT|1=30,3=75")
+lines.append("TILT_SHIFT__desk__angled_narrow_soft|desk.png|TILT_SHIFT|1=70,3=20,2=0,4=100")
+lines.append("TILT_SHIFT__desk__wide_hard|desk.png|TILT_SHIFT|2=100,4=0,7=100")
 open(os.path.join(lab, "spec.txt"), "w").write("\n".join(lines) + "\n")
+# Android 10-12 (no AGSL to compare with): every Look through OpenGL at its defaults and at every control's 100%
+lite = [l for l in lines if "__def|" in l and ("__desk__" in l or "__orient__" in l) or "__all100|" in l or "angled" in l or "leak_" in l and "_full" not in l]
+open(os.path.join(lab, "spec-lite.txt"), "w").write("\n".join(lite) + "\n")
 print(len(lines), "renders")

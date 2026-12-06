@@ -54,7 +54,7 @@ object EditRender {
     /** [fh] and [mask]: CropView.renderFactor and renderMask (Plastic renders on the 3:4 frame around a square crop). */
     fun copy(full: Bitmap, cx: Float, cy: Float, cw: Float, ch: Float, deg: Float, f: Float, r: Recipe, mask: FocusMask, fh: Float = 1f): Bitmap {
         val ow = (cw * f).roundToInt().coerceIn(16, max(16, full.width)); val oh = (ch * f).roundToInt().coerceIn(16, max(16, full.height))
-        val styling = r.mode != ArtMode.OFF && Build.VERSION.SDK_INT >= 33
+        val styling = r.mode != ArtMode.OFF && Art.supported
         val rh = if (styling && fh > 1f) (oh * fh).roundToInt() else oh       // the render frame's height
         var out = Bitmap.createBitmap(ow, rh, Bitmap.Config.ARGB_8888)
         Canvas(out).apply {

@@ -13,8 +13,9 @@ import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 /**
- * PROTOTYPE. Saved photos through [GlLooks]: a private GLES 3 context on its own thread, the photo in as a
- * texture, the finished picture read back into a software bitmap (the OpenGL counterpart of Art.render).
+ * Crooked Light GL: saved photos, the editor's preview and its saved copies through [GlLooks]: a private GLES 3
+ * context on its own thread, the photo in as a texture, the finished picture read back into a software bitmap
+ * (the OpenGL counterpart of Art.render). Failures throw: a Look is never silently dropped.
  */
 object GlOffscreen {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "gl-offscreen") }
@@ -24,9 +25,13 @@ object GlOffscreen {
     private var looks: GlLooks? = null
     var maxTexture = 0; private set
 
-    /** Blocks until the photo is rendered. Photos larger than the GPU's texture limit are scaled down to fit. */
-    fun render(src: Bitmap, mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask): Bitmap =
-        thread.submit<Bitmap> { renderNow(src, mode, raw, seed, m) }.get()
+    /**
+     * Blocks until the photo is rendered. Photos larger than the GPU's texture limit are scaled down to fit.
+     * [fr]: the frame the Look is measured against (org x, y, width, height in [src] pixels), null = the whole picture.
+     */
+    fun render(src: Bitmap, mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask, fr: FloatArray? = null): Bitmap =
+        try { thread.submit<Bitmap> { renderNow(src, mode, raw, seed, m, fr) }.get() }
+        catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
 
     private fun setup() {
         if (looks != null) return
@@ -45,19 +50,22 @@ object GlOffscreen {
         looks = GlLooks()
     }
 
-    private fun renderNow(src0: Bitmap, mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask): Bitmap {
+    private fun renderNow(src0: Bitmap, mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask, fr0: FloatArray?): Bitmap {
         setup()
         val lk = looks!!
         val longSide = maxOf(src0.width, src0.height)
+        var k = 1f
         val src = if (longSide <= maxTexture) src0 else {
-            val k = maxTexture.toFloat() / longSide
+            k = maxTexture.toFloat() / longSide
+            android.util.Log.w("CLGL", "photo ${src0.width}x${src0.height} is over the GPU limit $maxTexture: rendered at ${k}x")
             Bitmap.createScaledBitmap(src0, (src0.width * k).toInt(), (src0.height * k).toInt(), true)
         }
+        val fr = fr0?.let { f -> FloatArray(4) { f[it] * k } }
         val w = src.width; val h = src.height
         val input = lk.target("photo", w, h, mips = mode == ArtMode.TILT_SHIFT)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input.tex)
-        GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, src)
-        val out = lk.render(mode, raw, seed, m, input)
+        GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, if (src.config == Bitmap.Config.ARGB_8888) src else src.copy(Bitmap.Config.ARGB_8888, false))
+        val out = lk.render(mode, raw, seed, m, input, fr)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out.fbo)
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
         // Read back in strips: a direct buffer lives on the Java heap on Android, and a whole 12 MP frame
@@ -79,7 +87,7 @@ object GlOffscreen {
         strip.recycle()
         val err = GLES30.glGetError(); check(err == GLES30.GL_NO_ERROR) { "GL error $err" }
         if (src !== src0) src.recycle()
-        lk.releaseTargets()   // full-size photos: keep the compiled programs, free the big textures
+        if (w.toLong() * h > 3_000_000L) lk.releaseTargets()   // full-size photos: keep the compiled programs, free the big textures
         return bmp
     }
 }

@@ -27,7 +27,7 @@ object EditParity {
 
     /** Call from a thread with a Looper (CropView's gesture detectors need one), never the main thread. */
     fun run(ctx: Context): File? {
-        if (Build.VERSION.SDK_INT < 33) return null
+        if (!Art.supported) return null
         appCtx = ctx.applicationContext
         val dir = File(ctx.getExternalFilesDir("lab"), "parity").apply { deleteRecursively(); mkdirs() }
         val report = StringBuilder("photo\tlook\tsettings\tcamera\teditor\tmax Δ\tmean Δ\tpixels Δ>2\n")

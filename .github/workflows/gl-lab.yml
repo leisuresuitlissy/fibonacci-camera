@@ -1,8 +1,9 @@
-name: GL prototype
-# PROTOTYPE (branch gl-looks-prototype only). Builds the separate "Crooked Light GL" app (com.lissy.fibcam.gl),
-# renders the same images through the AGSL and OpenGL paths on an Android 13 emulator, runs the live
-# viewfinder and a saved photo on Android 10 and 12 emulators, and publishes everything to its own
-# prerelease tag (gl-prototype). Never touches android-ui-check, android-latest or looklab.
+name: Crooked Light GL
+# Branch gl-looks-prototype only. Builds Crooked Light GL (com.lissy.fibcam.gl), the full app with every Look on
+# OpenGL ES, checks it on Android 10, 11, 12, 13 and 15 emulators (live Looks, real shots, the editor, both apps side
+# by side, OpenGL vs AGSL on the same pictures), and publishes it to its own release tag (gl-prototype): the APK at a
+# fixed address (the QR code) and latest.json for the GL app's updater. Never touches main, android-latest,
+# android-ui-check or looklab.
 on:
   push:
     branches: ['gl-looks-prototype']
@@ -12,38 +13,66 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.meta.outputs.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
-      - name: Build the prototype app
+      - name: The original app's unit tests (shared code still behaves as in the original)
+        working-directory: android
+        run: gradle testDirectReleaseUnitTest --stacktrace
+      - name: Build Crooked Light GL
         working-directory: android
         run: gradle assembleGllabRelease --stacktrace
-      - run: cp android/app/build/outputs/apk/gllab/release/app-gllab-release.apk crooked-light-gl-prototype.apk
+      - name: Name it, checksum it, write the GL updater's manifest
+        id: meta
+        run: |
+          set -e
+          APK=crooked-light-gl-prototype.apk
+          cp android/app/build/outputs/apk/gllab/release/app-gllab-release.apk $APK
+          AAPT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)aapt
+          $AAPT dump badging $APK | grep -E "^package:|^application-label:|^launchable-activity:|sdkVersion" | tee apk-info.txt
+          CODE=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" apk-info.txt)
+          NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" apk-info.txt)
+          grep -q "name='com.lissy.fibcam.gl'" apk-info.txt
+          grep -q "application-label:'Crooked Light GL'" apk-info.txt
+          SHA=$(sha256sum $APK | cut -d' ' -f1)
+          URL="https://github.com/${{ github.repository }}/releases/download/gl-prototype/$APK"
+          python3 - "$CODE" "$NAME" "$URL" "$SHA" <<'PY'
+          import json, sys, datetime
+          code, name, url, sha = sys.argv[1:]
+          notes = ["Crooked Light GL: every Look on OpenGL ES, live and saved, Android 10 and newer.",
+                   "Matches Crooked Light 0.2.85; Plastic's light leaks as in 0.2.80."]
+          json.dump({"versionCode": int(code), "versionName": name, "downloadUrl": url, "releaseNotes": notes,
+                     "releaseDate": datetime.date.today().isoformat(), "minSdk": 29, "sha256": sha}, open("latest.json", "w"), indent=2)
+          PY
+          cat latest.json
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        with: { name: apk, path: crooked-light-gl-prototype.apk }
+        with: { name: apk, path: "crooked-light-gl-prototype.apk\nlatest.json\napk-info.txt" }
 
   emulator:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 31, 33]
+        api: [29, 30, 31, 33, 35]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: apk }
-      - name: Fixtures
+      - name: Fixtures, and the original app for the side-by-side check
         run: |
           python3 -m pip install --quiet pillow numpy
           mkdir -p lab
-          for i in 04 07 13 23; do curl -fsSL --max-time 30 "http://r0k.us/graphics/kodak/kodak/kodim$i.png" -o "lab/k$i.png" || rm -f "lab/k$i.png"; done
+          for i in 04 23; do curl -fsSL --max-time 30 "http://r0k.us/graphics/kodak/kodak/kodim$i.png" -o "lab/k$i.png" || rm -f "lab/k$i.png"; done
           python3 .github/gllab/fixtures.py lab
-          ls -la lab
+          curl -fsSL --max-time 120 -o original.apk "https://github.com/${{ github.repository }}/releases/download/android-latest/fibonacci-camera.apk" || rm -f original.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -58,9 +87,15 @@ jobs:
           disable-animations: true
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          script: bash .github/gllab/run.sh crooked-light-gl-prototype.apk lab out
-      - run: cd out && zip -qr ../gl-api${{ matrix.api }}.zip . && cd .. && ls -la gl-api${{ matrix.api }}.zip
+          script: bash .github/gllab/run.sh crooked-light-gl-prototype.apk lab out original.apk
+      - name: Compare the renderers
+        if: always()
+        run: |
+          if ls out/compare/*__agsl.png > /dev/null 2>&1; then python3 .github/gllab/compare.py out/compare out/compare-sheets; fi
+          rm -f out/compare/*__agsl.png out/compare/*__gl.png
+          cd out && zip -qr ../gl-api${{ matrix.api }}.zip . && cd .. && ls -la gl-api${{ matrix.api }}.zip
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: out-${{ matrix.api }}
           path: gl-api${{ matrix.api }}.zip
@@ -77,8 +112,10 @@ jobs:
         with:
           tag: gl-prototype
           commit: ${{ github.sha }}
-          name: Crooked Light GL prototype (not a release)
-          body: OpenGL ES prototype for Plastic and Tilt Shift, built from ${{ github.sha }}. Installs as a separate app (com.lissy.fibcam.gl) next to Crooked Light.
+          name: Crooked Light GL (separate app, not the original's release)
+          body: |
+            Crooked Light GL ${{ needs.build.outputs.name }}, built from ${{ github.sha }}: the full app with every Look on OpenGL ES (Android 10+).
+            Installs as its own app (com.lissy.fibcam.gl, "Crooked Light GL") next to Crooked Light, never over it. Reference build: Crooked Light 0.2.85 (cd1a916); Plastic's light leaks as in 0.2.80.
           artifacts: dl/*
           allowUpdates: true
           replacesArtifacts: true

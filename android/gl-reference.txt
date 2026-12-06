@@ -1,0 +1,6 @@
+# Crooked Light GL matches this build of the original Crooked Light app (the source of truth for every
+# feature, control, default and label). Plastic's light leaks are the one exception: they follow 0.2.80.
+version=0.2.85
+commit=cd1a91619a3328cd5709c874e143b91966c7cc6e
+release=android-b85 (also android-latest on 2026-12-06)
+plastic-leaks=0.2.80 (commit 305f33d8b6cfbc500f3edb4d0c27bef0649f6031), Leaks at 50% = 0.45

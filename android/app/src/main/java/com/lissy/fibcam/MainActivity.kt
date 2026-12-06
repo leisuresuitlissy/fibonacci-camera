@@ -50,6 +50,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -368,6 +369,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     override fun onDestroy() {
         super.onDestroy()
         analysisExecutor.shutdown(); saveExecutor.shutdown(); viewerExecutor.shutdown()
+        glLive?.release(); glLive = null
     }
 
     private fun save() {
@@ -417,7 +419,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     /** Header button states, as Follow guide: Carbon with a 1dp Ivory ring; active turns the ring and icon Amber. */
     private fun setActive(v: View, icon: ImageView?, on: Boolean) {
-        (v.background as GradientDrawable).setStroke(dpi(1f).coerceAtLeast(1), if (on) T.AMBER else T.IVORY)
+        // Crooked Light GL (Lissy, 6 Dec): the off ring is fainter, Ivory at 38%; on stays full Amber
+        (v.background as GradientDrawable).setStroke(dpi(1f).coerceAtLeast(1), if (on) T.AMBER else T.alpha(T.IVORY, 0.38f))
         icon?.setColorFilter(if (on) T.AMBER else T.IVORY)
     }
 
@@ -760,10 +763,11 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     /** The first exposure floats over the live picture with the chosen blend, so you compose the pair. */
     private fun applyGhost() {
         val b = ghostBmp
-        if (!double || b == null) { ghost.visibility = View.GONE; ghost.setImageDrawable(null); return }
+        if (!double || b == null) { ghost.visibility = View.GONE; ghost.setImageDrawable(null); if (Art.gl) applyLiveArt(); return }
         ghost.setImageBitmap(b)
         ghost.setLayerType(View.LAYER_TYPE_HARDWARE, blend.paint(blendStrength))
         ghost.visibility = View.VISIBLE
+        if (Art.gl) applyLiveArt()
     }
 
     private fun setFirst(uri: Uri) {
@@ -1006,6 +1010,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     /** The look runs on the preview itself, so the viewfinder shows the finished look. */
     private fun applyLiveArt() {
         if (!::preview.isInitialized) return
+        if (Art.gl) { applyLiveGl(); return }
         if (!Art.supported || art == ArtMode.OFF || overlay.frame.isEmpty) { if (Build.VERSION.SDK_INT >= 31) camLayer.setRenderEffect(null); liveShader = null; return }
         if (Build.VERSION.SDK_INT < 33) return
         val f = overlay.frame
@@ -1026,6 +1031,23 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     }
     private var liveMode: ArtMode? = null
     private var liveTilt: TiltFx? = null
+
+    /**
+     * Crooked Light GL: the same Look, values, seed and mask the RenderEffect path gets, handed to the OpenGL
+     * preview effect. The Look covers the live picture and the first exposure together there too: while a Look
+     * is on, GlPreview lays the first exposure over the picture (same cover-crop, blend and strength as the
+     * ImageView) and the ImageView steps aside; with Original it shows as before.
+     */
+    private var glLive: com.lissy.fibcam.gl.GlPreview? = null
+    private fun applyLiveGl() {
+        val gp = glLive
+        val on = art != ArtMode.OFF && !overlay.frame.isEmpty
+        val g = ghostBmp?.takeIf { double }
+        if (g != null) ghost.visibility = if (on) View.INVISIBLE else View.VISIBLE
+        if (on) lastFocus = liveFocus()
+        gp?.params = com.lissy.fibcam.gl.GlPreview.Params(if (on) art else ArtMode.OFF, artValues.copyOf(), liveSeed,
+            if (on) liveMask() else FocusMask(), if (on) g else null, blend.ordinal, blendStrength)
+    }
     private fun liveFor(m: ArtMode): RuntimeShader? = if (liveMode == m) liveShader else null
 
     // ---- exposure
@@ -1303,7 +1325,14 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
         val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         try {
-            camera = p.bindToLifecycle(this, selector, prev, cap, analysis)
+            camera = if (Art.gl) {
+                // Crooked Light GL: the viewfinder's Look runs in a CameraX preview effect (OpenGL ES), see GlPreview
+                val gp = glLive ?: com.lissy.fibcam.gl.GlPreview(
+                    onError = { msg -> runOnUiThread { Toast.makeText(this, "Looks couldn't start on this phone's graphics: $msg", Toast.LENGTH_LONG).show() } },
+                    onLookError = { m, msg -> runOnUiThread { Toast.makeText(this, "${m.label} couldn't run on this phone's graphics: $msg", Toast.LENGTH_LONG).show() } },
+                ).also { glLive = it }
+                p.bindToLifecycle(this, selector, UseCaseGroup.Builder().addUseCase(prev).addUseCase(cap).addUseCase(analysis).addEffect(gp.effect()).build())
+            } else p.bindToLifecycle(this, selector, prev, cap, analysis)
         } catch (e: Exception) {
             gate("The camera could not start: ${e.message}"); return
         }
@@ -1588,7 +1617,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
      * `name|fixture file|MODE|slot=percent,...` (slot 5 takes a variation index). Depth is 0 unless set.
      */
     private fun labBatch() {
-        if (Build.VERSION.SDK_INT < 33) return
+        if (!Art.supported) return
         val dir = getExternalFilesDir("lab") ?: return
         val spec = java.io.File(dir, "spec.txt")
         if (!spec.exists()) return
@@ -1612,6 +1641,15 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                     val img = if (mode == ArtMode.OFF) src else Art.finish(Art.render(src, Recipe(mode, v, 0.37f, false, m)), mode)
                     java.io.FileOutputStream(java.io.File(out, f[0] + ".jpg")).use { img.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                     if (img !== src) img.recycle()
+                    // Crooked Light GL on Android 13+: the same picture and settings through the original's AGSL as well
+                    if (Art.gl && Build.VERSION.SDK_INT >= 33 && mode != ArtMode.OFF) {
+                        Art.forceAgsl = true
+                        val ag = try { Art.finish(Art.render(src, Recipe(mode, v, 0.37f, false, m)), mode) } finally { Art.forceAgsl = false }
+                        java.io.FileOutputStream(java.io.File(out, f[0] + "__agsl.png")).use { ag.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        val gl = Art.finish(Art.render(src, Recipe(mode, v, 0.37f, false, m)), mode)
+                        java.io.FileOutputStream(java.io.File(out, f[0] + "__gl.png")).use { gl.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        ag.recycle(); gl.recycle()
+                    }
                 }.onFailure { java.io.File(out, f[0] + ".err").writeText(it.toString()) }
             }
             java.io.File(dir, "done").writeText("ok")
@@ -1619,7 +1657,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     }
 
     private fun showRenderTest(spec: String) {
-        if (Build.VERSION.SDK_INT < 33) return
+        if (!Art.supported) return
         val p = spec.split(":")
         val mode = runCatching { ArtMode.valueOf(p[1]) }.getOrDefault(ArtMode.HOLGA)
         val g = runCatching { Guide.valueOf(p[2]) }.getOrDefault(Guide.SPIRAL)
@@ -1817,6 +1855,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         // The art look at the moment of the shot. The original is saved as-is; the look becomes a copy.
         // the frame is the whole photo, so the live mask (frame uv) is already in the photo's own coordinates
         val recipe = if (Art.supported && art != ArtMode.OFF) Recipe(art, artValues.copyOf(), liveSeed, followActive, Focus.toPhoto(liveMask(), deviceRot, overlay.frame.width() / overlay.frame.height())) else null
+        if (Art.gl) android.util.Log.i("CLGL", "SHOT frame=${overlay.frame.toShortString()} rot=$deviceRot look=${art.name} mask=${liveMask().encode()} values=${artValues.joinToString(",")}")
         // What was selected at this press, kept with the shot even if the settings change while it saves
         val tags = Xmp.Capture(if (recipe != null) Xmp.lookName(art) else Xmp.OFF, Xmp.guideName(guide), Xmp.variantName(guide, quadrant, triFlip))
         val first = if (double) firstUri else null
@@ -1890,7 +1929,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                 val top = Exposure.decode(contentResolver, first, maxLong = maxOf(base.width, base.height))
                 var out = Exposure.coverOnto(base, top, b, strength)
                 top.recycle()
-                if (r != null && Build.VERSION.SDK_INT >= 33) { val styled = Art.finish(Art.render(out, r), r.mode); if (styled !== out) { out.recycle(); out = styled } }
+                if (r != null && Art.supported) { val styled = Art.finish(Art.render(out, r), r.mode); if (styled !== out) { out.recycle(); out = styled } }
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, "${name}_double" + (if (r != null) "_${r.mode.fileTag}" else ""))
                     put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
@@ -1898,7 +1937,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val dest = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("no destination")
-                val applied = if (r != null && Build.VERSION.SDK_INT >= 33) Xmp.lookName(r.mode) else Xmp.OFF
+                val applied = if (r != null && Art.supported) Xmp.lookName(r.mode) else Xmp.OFF
                 contentResolver.openOutputStream(dest).use { os -> os!!.write(jpegWithTags(out, tags.fields() + (Xmp.APPLIED_LOOK to applied))) }
                 contentResolver.update(dest, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 out.recycle()
@@ -1915,7 +1954,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     }
 
     private fun saveArtCopy(original: Uri, name: String, r: Recipe, tags: Xmp.Capture) {
-        if (Build.VERSION.SDK_INT < 33) return
+        if (!Art.supported) return
         saveExecutor.execute {
             val res = runCatching {
                 val src = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, original)) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
@@ -2291,9 +2330,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     companion object {
         /** Where every new photo goes: the "Crooked Light" album in Pictures (camera shots, copies, Edit-a-copy exports). */
-        const val PHOTO_DIR = "Pictures/Crooked Light"
+        const val PHOTO_DIR = BuildConfig.PHOTO_DIR
         /** Where photos went before; they stay there. Anything that lists the app's photos should look in both. */
-        const val LEGACY_PHOTO_DIR = "Pictures/Fibonacci Camera"
+        const val LEGACY_PHOTO_DIR = BuildConfig.LEGACY_PHOTO_DIR
         /** Auto flash fires (as the torch) when the scene averages darker than this. */
         const val AUTO_FLASH_LUMA = 0.18f
         /** How long the torch lights the scene before the shot, so exposure and white balance settle. */

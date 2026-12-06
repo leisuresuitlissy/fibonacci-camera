@@ -14,10 +14,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * PROTOTYPE. Plastic and Tilt Shift on OpenGL ES 3.0 (Android 10+), from the app's own Look source and values.
+ * Crooked Light GL: every Look on OpenGL ES 3.0 (Android 10+), from the app's own Look source and values.
  * Must be used on a thread with a current GLES 3 context (the live view's GL thread, or [GlOffscreen]).
  *
- *  - Plastic: the HOLGA AGSL body, ported by [GlslPort], in one pass. Identical maths to Android 13+.
+ *  - Every Look but Tilt Shift: its AGSL body (Art.lookSource), ported by [GlslPort], in one pass, exactly as the
+ *    Android 13+ path runs it as one RuntimeShader. Identical maths.
  *  - Tilt Shift: the same structure as TiltFx (five blur levels, each double the last, crossfaded by
  *    TILT_LAYER's weights, sharp picture on top, then TILT_GRADE). The one part that cannot be shared is the
  *    platform blur (RenderEffect.createBlurEffect, API 31+): here it is a separable Gaussian on a mip-mapped
@@ -57,30 +58,33 @@ class GlLooks {
     /**
      * Runs [mode] over [src] (an upright picture, row 0 at the top) and returns the target holding the result.
      * [raw] are the slider values exactly as the app stores them; [m] the focus mask from Focus.resolve.
+     * [fr]: the frame the Look is measured against (Art.setUniforms' org and res), in [src]'s pixels; null = all of it.
      */
-    fun render(mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask, src: Target): Target {
+    fun render(mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask, src: Target, fr: FloatArray? = null): Target {
         val w = src.w; val h = src.h
+        val f = fr ?: floatArrayOf(0f, 0f, w.toFloat(), h.toFloat())
         return when (mode) {
-            ArtMode.HOLGA -> {
+            ArtMode.OFF -> src
+            ArtMode.TILT_SHIFT -> tilt(raw, seed, m, src, f)
+            else -> {
                 val out = target("out", w, h)
-                pass(program("HOLGA", GlslPort.fragment(ArtShaders.source(ArtMode.HOLGA))), out) { p ->
-                    lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, src.tex)
+                pass(program(mode.name, GlslPort.fragment(Art.lookSource(mode))), out) { p ->
+                    lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex)
                 }
                 out
             }
-            ArtMode.TILT_SHIFT -> tilt(raw, seed, m, src)
-            else -> error("prototype covers Plastic and Tilt Shift only")
         }
     }
 
-    private fun tilt(raw: FloatArray, seed: Float, m: FocusMask, src: Target): Target {
+    private fun tilt(raw: FloatArray, seed: Float, m: FocusMask, src: Target, f: FloatArray): Target {
         val mode = ArtMode.TILT_SHIFT
         val w = src.w; val h = src.h
-        val r = radius(Art.eff(mode, raw), min(w, h).toFloat())
+        // TiltFx.effect: the radius is a share of the frame's short side
+        val r = radius(Art.eff(mode, raw), min(f[2], f[3]))
         val grade = program("TILT_GRADE", GlslPort.fragment(ArtShaders.TILT_GRADE))
         val out = target("out", w, h)
         if (r < 1f) {   // TiltFx: no blur, just the grade
-            pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, src.tex) }
+            pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex) }
             return out
         }
         check(src.mips) { "Tilt Shift needs a mip-mapped source" }
@@ -108,10 +112,10 @@ class GlLooks {
         }
         val comp = target("comp", w, h)
         pass(program("TILT_COMPOSE", GlslPort.TILT_COMPOSE), comp) { p ->
-            lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, src.tex)
+            lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex)
             levels.forEachIndexed { i, t -> bind(p, "b$i", i + 1, t.tex) }
         }
-        pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, comp.tex) }
+        pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, comp.tex) }
         return out
     }
 
@@ -122,6 +126,23 @@ class GlLooks {
             GLES30.glUniform1i(loc(p, "cam"), 0)
             GLES30.glUniformMatrix4fv(loc(p, "xf"), 1, false, xf, 0)
             u2(p, "outSize", dst.w.toFloat(), dst.h.toFloat())
+        }
+    }
+
+    /**
+     * The live viewfinder's first pass: [CAMERA_GHOST]. [ghostTex] 0 = no first exposure; [gxf] maps output uv to its uv.
+     */
+    fun cameraGhost(oes: Int, xf: FloatArray, dst: Target, ghostTex: Int, gxf: FloatArray, blend: Int, strength: Float) {
+        pass(program("CAMERA_GHOST", GlslPort.CAMERA_GHOST), dst) { p ->
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oes)
+            GLES30.glUniform1i(loc(p, "cam"), 0)
+            GLES30.glUniformMatrix4fv(loc(p, "xf"), 1, false, xf, 0)
+            u2(p, "outSize", dst.w.toFloat(), dst.h.toFloat())
+            if (ghostTex != 0) bind(p, "ghost", 1, ghostTex)
+            GLES30.glUniform1i(loc(p, "ghostOn"), if (ghostTex != 0) 1 else 0)
+            GLES30.glUniform4f(loc(p, "ghostXf"), gxf[0], gxf[1], gxf[2], gxf[3])
+            GLES30.glUniform1i(loc(p, "blend"), blend)
+            u1(p, "strength", strength)
         }
     }
 
@@ -137,9 +158,9 @@ class GlLooks {
     }
 
     // ---- uniforms, the same values Art.setUniforms gives the AGSL shaders
-    private fun lookUniforms(p: Int, mode: ArtMode, raw: FloatArray, w: Int, h: Int, seed: Float, m: FocusMask) {
+    private fun lookUniforms(p: Int, mode: ArtMode, raw: FloatArray, w: Int, h: Int, seed: Float, m: FocusMask, f: FloatArray) {
         val v = Art.eff(mode, raw)
-        u2(p, "org", 0f, 0f); u2(p, "res", w.toFloat(), h.toFloat()); u2(p, "content_size", w.toFloat(), h.toFloat())
+        u2(p, "org", f[0], f[1]); u2(p, "res", f[2], f[3]); u2(p, "content_size", w.toFloat(), h.toFloat())
         u1(p, "amt", v.getOrElse(0) { 0f }); u1(p, "p1", v.getOrElse(1) { 0f })
         u1(p, "p2", v.getOrElse(2) { 0f }); u1(p, "p3", v.getOrElse(3) { 0f })
         u1(p, "seed", seed); u1(p, "lks", v.getOrElse(5) { 0f }); u1(p, "p4", v.getOrElse(6) { 0f }); u1(p, "vgn", v.getOrElse(8) { 0f })
@@ -174,7 +195,7 @@ class GlLooks {
     }
 
     companion object {
-        private const val TAG = "GlLab"
+        private const val TAG = "CLGL"
 
         /** A mip-mapped texture for a picture, linear and clamped (the AGSL path's CLAMP tile mode). */
         fun params(mips: Boolean) {
