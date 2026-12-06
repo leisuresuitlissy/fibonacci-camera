@@ -14,15 +14,20 @@ import kotlin.math.roundToInt
 /**
  * The Look tab's contextual controls (Figma "Look controls"): the look's adjustments as a scrolling row of
  * names across the full width with the active one in Amber, an optional row of choices (Holga's leaks,
- * Expired's colour shift), then one slider for the active adjustment. Follow guide lives in Compose; when it
- * places Tilt Shift's band, the controls it overrides (Focus, and Angle where the guide sets one) show the
- * guide's value, dimmed, until it is turned off.
+ * Expired's colour shift), then one slider for the active adjustment. On the Depth tab of every Look that has a
+ * focus region (Tilt Shift included), a Focus on guide row sits under the slider: a switch and a line that
+ * says what it's doing right now.
  * When the space is shorter than the design's height the gaps tighten; nothing reflows sideways.
  */
 class LookControls(ctx: Context) : FrameLayout(ctx) {
     var onSelect: ((Int) -> Unit)? = null
     var onChoice: ((Int) -> Unit)? = null
     var onReset: (() -> Unit)? = null
+    /** The Focus on guide switch was flipped. */
+    var onGuideToggle: ((Boolean) -> Unit)? = null
+
+    /** Focus on guide's state: on, whether the current guide can be followed, and the line under the label. */
+    data class GuideRow(val on: Boolean, val available: Boolean, val line: String)
     val slider = ValueSlider(ctx)
     /** The height this block may use (px); set by the screen layout. */
     var available = Int.MAX_VALUE
@@ -46,11 +51,52 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
     private val value = ctx.text("", 12f, T.AMBER, T.medium, 0.08f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
     private val empty = ctx.text("No Look applied", 11f, T.IVORY, T.medium).apply { gravity = Gravity.CENTER }
 
+    // Focus on guide: a hairline, then link icon, label and state line on the left and the Settings switch on the right
+    private val guideLine = View(ctx).apply { setBackgroundColor(T.alpha(Color.WHITE, 0.08f)) }
+    private val guideIcon = ImageView(ctx).apply { setImageResource(R.drawable.ic_link) }
+    private val guideLabel = ctx.text("Focus on guide", 11f, T.IVORY, T.medium, caps = true)
+    private val guideState = ctx.text("", 11f, T.SUBTLE, T.regular).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val guideSwitch = SwitchView(ctx).apply { contentDescription = "Focus on guide" }
+    private val guideRow = FrameLayout(ctx).apply {
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(guideIcon, LinearLayout.LayoutParams(dpi(12f), dpi(12f)))
+        top.addView(guideLabel, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = dpi(8f) })
+        col.addView(top)
+        col.addView(guideState, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = dpi(20f); topMargin = dpi(2f) })
+        addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { rightMargin = dpi(52f) })
+        addView(guideSwitch, LayoutParams(dpi(44f), dpi(44f), Gravity.END or Gravity.CENTER_VERTICAL))
+    }
+    private var guide: GuideRow? = null
+
     init {
         setBackgroundColor(T.CARBON)
         names.addView(namesRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
         reset.setOnClickListener { onReset?.invoke() }
         addView(names); addView(divider); addView(reset); addView(choices); addView(slider); addView(value); addView(empty)
+        guideSwitch.onToggle = { v -> onGuideToggle?.invoke(v) }
+        addView(guideLine); addView(guideRow)
+    }
+
+    /** Focus on guide's state, or null where the Look has no focus region. Shown only on the Depth tab. */
+    fun setGuide(g: GuideRow?) {
+        guide = g
+        if (g != null) {
+            val c = if (g.on && g.available) T.AMBER else T.IVORY
+            guideIcon.setColorFilter(c); guideLabel.setTextColor(c)
+            guideState.text = g.line
+            guideSwitch.checked = g.on && g.available
+            guideSwitch.isEnabled = g.available
+            guideRow.alpha = if (g.available) 1f else 0.4f
+            guideSwitch.contentDescription = when { !g.available -> "Focus on guide, not available for this guide"; g.on -> "Focus on guide on"; else -> "Focus on guide off" }
+        }
+        place()
+    }
+
+    /** The row shows on the Depth tab only, for every Look with a focus region. */
+    private fun guideShown(): Boolean {
+        val c = mode.controls.getOrNull(active) ?: return false
+        return guide != null && mode.follows && c.slot == mode.depthSlot && empty.visibility != VISIBLE
     }
 
     private var mode = ArtMode.OFF
@@ -125,12 +171,16 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
     private fun natural(): Float {
         if (empty.visibility == VISIBLE) return 72f
         val hasChoices = choices.visibility == VISIBLE; val hasSlider = slider.visibility == VISIBLE
-        return 4f + 32f + 6f + (if (hasChoices) 26f + (if (hasSlider) 6f else 0f) else 0f) + (if (hasSlider) 18f else 0f) + 12f
+        return 4f + 32f + 6f + (if (hasChoices) 26f + (if (hasSlider) 6f else 0f) else 0f) + (if (hasSlider) 18f else 0f) + 12f +
+            (if (guideShown()) GUIDE_ROW else 0f)
     }
 
     private fun place() {
         val w = (width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dpi(32f)))
         val wd = w / dp(1f)
+        val showGuide = guideShown()
+        guideLine.visibility = if (showGuide) VISIBLE else GONE
+        guideRow.visibility = if (showGuide) VISIBLE else GONE
         if (empty.visibility == VISIBLE) { lp(empty, 0f, 0f, w, dpi(72f)); requestLayout(); return }
         val compact = dp(natural()) > available
         val top = if (compact) 0f else 4f
@@ -142,10 +192,24 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         if (choices.visibility == VISIBLE) { lp(choices, 0f, y, w, dpi(26f)); y += 26f + gap }
         lp(slider, 0f, y, dpi(wd - 40f), dpi(18f))
         lp(value, wd - 30f, y, dpi(30f), dpi(18f))
+        if (showGuide) {
+            // compact (short screens): no hairline and no state line, so the row still fits the smallest slot
+            guideState.visibility = if (compact) GONE else VISIBLE
+            guideLine.visibility = if (compact) GONE else VISIBLE
+            y += 18f + (if (compact) 0f else 12f)
+            lp(guideLine, 0f, y, w, dpi(1f))
+            y += if (compact) 0f else 1f
+            lp(guideRow, 0f, y, w, dpi(if (compact) 30f else 44f))
+        }
         requestLayout()
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); if (w != ow) post { place() } }
 
     @Suppress("unused") private val locale = Locale.US
+
+    private companion object {
+        /** The Focus on guide row: 12dp gap, a 1dp hairline and a 44dp row. */
+        const val GUIDE_ROW = 57f
+    }
 }

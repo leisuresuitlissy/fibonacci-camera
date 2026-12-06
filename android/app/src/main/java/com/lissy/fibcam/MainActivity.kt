@@ -109,7 +109,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private val lookTiles = HashMap<ArtMode, TileView>()
     private lateinit var ctxArea: FrameLayout
     private lateinit var composeSub: LinearLayout
-    private lateinit var followBtn: FollowToggle
     private lateinit var lookControls: LookControls
     /** Exposure lives on the viewfinder: a chip at the end of the zoom pill opens [evBar] in its place. */
     private lateinit var evBar: LinearLayout
@@ -535,14 +534,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         ctxArea = FrameLayout(this)
         composeSub = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         ctxArea.addView(composeSub, lp(wrap, wrap))
-        // Follow guide: always at the right of the sub-options row; the variations sit on the left
-        followBtn = FollowToggle(this).apply {
-            setOnClickListener {
-                follow = !follow; tapFocus = null; save(); syncFollow(); placeTiltOnGuide(); applyArtUi(); applyLiveArt(); focusOnAnchor()
-                if (follow) showMask()
-            }
-        }
-        ctxArea.addView(followBtn, lp(wrap, dpi(44f), Gravity.END or Gravity.TOP).apply { topMargin = -dpi(6f) })
         lookControls = LookControls(this).apply {
             onSelect = { i -> artParam = i; applyArtUi(); if (art.isFocusSlider(artSlot)) showMask() }
             onChoice = { i ->
@@ -556,6 +547,17 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             }
             slider.onChange = { v -> onArtSlider(v) }
             slider.onStop = { this@MainActivity.overlay.fadeMask() }
+            // Focus on guide (Depth tab): turning it on slides Tilt Shift's band onto the guide once
+            onGuideToggle = { on ->
+                tiltSlide?.cancel(); tiltSlide = null
+                follow = on; tapFocus = null; save()
+                val st = artState; val from1 = artValues[1]; val from3 = artValues[3]
+                placeTiltOnGuide()
+                syncFollow(); applyArtUi()
+                if (on && art == ArtMode.TILT_SHIFT && (artValues[1] != from1 || artValues[3] != from3)) slideTilt(st, from1, from3)
+                applyLiveArt(); focusOnAnchor()
+                if (follow) showMask()
+            }
         }
         ctxArea.addView(lookControls, lp(match, wrap))
         root.addView(ctxArea, lp(0, 0))
@@ -674,7 +676,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         lookScroller.visibility = if (a) View.VISIBLE else View.GONE
         selector.visibility = if (e) View.GONE else View.VISIBLE
         composeSub.visibility = if (c) View.VISIBLE else View.GONE
-        followBtn.visibility = if (c) View.VISIBLE else View.GONE
         lookControls.visibility = if (a) View.VISIBLE else View.GONE
         ctxArea.visibility = if (e) View.GONE else View.VISIBLE
         if (c) composeTiles[guide]?.let { composeScroller.reveal(it, smooth = false) }
@@ -853,10 +854,53 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         overlay.invalidate(); updateHud()
     }
 
-    /** The toggle's state and the chosen anchor's marker. Off and Crop have no focal point: the toggle dims. */
+    /** The switch's state and the chosen anchor's marker. Off and Crop have no focal point: the switch dims. */
     private fun syncFollow() {
-        followBtn.set(follow, GuideShape.hasAnchors(guide))
+        if (::lookControls.isInitialized) lookControls.setGuide(guideRow())
         overlay.selectedAnchor = if (followActive) anchor else -1
+    }
+
+    /** Focus on guide's row for the current Look and guide; null where the Look has no focus region. */
+    private fun guideRow(): LookControls.GuideRow? {
+        if (!art.follows) return null
+        val tilt = art == ArtMode.TILT_SHIFT
+        val anchors = GuideShape.hasAnchors(guide)
+        val ok = anchors && (!tilt || guide in Catalog.tiltGuides)
+        val name = Catalog.guides.firstOrNull { it.first == guide }?.second ?: ""
+        val line = when {
+            !anchors -> "Pick a guide in Compose to use this"
+            !ok -> "Pick a guide with lines in Compose to use this"
+            follow && tilt -> "Band sits on the $name line"
+            follow -> "Sharp spot sits on the $name point"
+            tilt -> "Band stays where you set it"
+            else -> "Sharp spot follows your tap"
+        }
+        return LookControls.GuideRow(follow, ok, line)
+    }
+
+    /** The band's slide onto the guide when Focus on guide turns on (Tilt Shift only). */
+    private var tiltSlide: android.animation.ValueAnimator? = null
+
+    /** Slides Tilt Shift's Focus and Angle from where they were to where the guide just put them, once. */
+    private fun slideTilt(st: ArtState, from1: Float, from3: Float) {
+        val to1 = artValues[1]; val to3 = artValues[3]
+        artValues[1] = from1; artValues[3] = from3
+        tiltSlide = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 450; interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { an ->
+                if (artState !== st) { an.cancel(); return@addUpdateListener }   // the Look changed: leave its values alone
+                val t = an.animatedValue as Float
+                st.values[1] = from1 + (to1 - from1) * t; st.values[3] = from3 + (to3 - from3) * t
+                applyLiveArt(); showMask()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) {
+                    st.values[1] = to1; st.values[3] = to3
+                    if (artState === st) { applyArtUi(); applyLiveArt() }
+                }
+            })
+            start()
+        }
     }
 
     // ---- looks
@@ -874,6 +918,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun applyArtUi() {
         for ((m, t) in lookTiles) t.chosen = m == art
         artParam = artParam.coerceIn(0, (art.controls.size - 1).coerceAtLeast(0))
+        lookControls.setGuide(guideRow())
         lookControls.bind(art, artValues, artParam, guidedSlots())
     }
 
@@ -1394,7 +1439,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     /** Moving Tilt Shift's Focus by hand turns Follow guide off; the band stays exactly where it was. */
     private fun manualTilt() {
         follow = false; save(); syncFollow()
-        Toast.makeText(this, "Follow guide off: the band is yours to move", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Focus on guide off: the band is yours to move", Toast.LENGTH_SHORT).show()
     }
 
     /** Optical autofocus on the active guide anchor (Follow guide on). Asked once per change, not per frame. */
