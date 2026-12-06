@@ -40,9 +40,9 @@ android {
         // The reference build it matches is in gl-reference.txt. Its version code stays above the prototype's (1..3).
         create("gllab") {
             dimension = "distribution"; applicationIdSuffix = ".gl"
-            val ref = rootProject.file("gl-reference.txt").readLines().first { it.startsWith("version=") }.substringAfter("=").trim()
+            // Lissy's version label for the GL app; the code keeps climbing so every build installs over the last
             versionCode = 1000 + runNumber
-            versionName = "$ref-gl.$runNumber"
+            versionName = rootProject.file("gl-reference.txt").readLines().first { it.startsWith("gl-version=") }.substringAfter("=").trim()
             buildConfigField("boolean", "UPDATER_ENABLED", "true")
             buildConfigField("boolean", "GL_LOOKS", "true")
             buildConfigField("String", "UPDATE_MANIFEST", "\"${repoDownloads}gl-prototype/latest.json\"")

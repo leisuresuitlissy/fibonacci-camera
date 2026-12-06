@@ -42,11 +42,6 @@ private val DEPTH = c("Depth", 4)
 private val VIGNETTE = c("Vignette", 8)
 /** What Vignette at 50% renders as. */
 private const val VIG_50 = 0.45f
-/**
- * What Plastic's Leaks at 50% renders as. Crooked Light GL keeps 0.2.80's leaks (0.45, Lissy's choice for the GL
- * app); the original app has 0.80 since 0.2.85.
- */
-private val PLASTIC_LEAKS_50 = if (BuildConfig.GL_LOOKS) 0.45f else 0.80f
 /** What Depth at 50% renders as: a gentle falloff (lower than the older looks' 30–35%). */
 private const val DEPTH_50 = 0.25f
 
@@ -69,7 +64,7 @@ enum class ArtMode(
     OFF("OFF", emptyList()),
     TILT_SHIFT("TILT SHIFT", listOf("Intensity" to 0.5f, "Focus" to 0.5f, "Width" to 0.3f, "Angle" to 0.5f, "Feather" to 0.5f),
         listOf(INTENSITY, c("Focus", 1), c("Width", 2), c("Angle", 3, degrees = true), c("Feather", 4), VIGNETTE, c("Depth", 7)), extra = 0f to 0.5f, vig50 = 0.15f),
-    HOLGA("PLASTIC", listOf("Intensity" to 0.5f, "Vignette" to 0.55f, "Softness" to 0.3f, "Leaks" to PLASTIC_LEAKS_50, "Depth" to DEPTH_50),
+    HOLGA("PLASTIC", listOf("Intensity" to 0.5f, "Vignette" to 0.55f, "Softness" to 0.3f, "Leaks" to 0.80f, "Depth" to DEPTH_50),
         listOf(INTENSITY, c("Softness", 2), VIGNETTE, c("Leaks", 3, choices = true), c("Saturation", 6), DEPTH),
         variations = listOf("OFF", "WARM", "COOL", "NEUTRAL", "MIXED", "RANDOM"), variationLabel = "LEAK", defaultVariation = 1, extra = 0.5f to 0f),
     PINHOLE("PINHOLE", listOf("Intensity" to 0.5f, "Softness" to 0.3f, "Vignette" to 0.5f, "" to 0f, "Depth" to DEPTH_50),
@@ -289,23 +284,8 @@ object Art {
     /** AGSL needs Android 13. On older phones the Art layer explains that instead of crashing. Crooked Light GL: always. */
     val supported: Boolean get() = gl || Build.VERSION.SDK_INT >= 33
 
-    /**
-     * A Look's shader source. Crooked Light GL pins Plastic's light leaks to 0.2.80: the leak screened over the
-     * picture before Intensity and the Vignette, as it was then (0.2.85 adds it last). Nothing else in Plastic
-     * differs between those versions. The three replaced fragments are checked, so a later change to them in
-     * the original fails loudly instead of quietly mixing the two.
-     */
-    fun lookSource(mode: ArtMode): String {
-        val s = ArtShaders.source(mode)
-        if (!gl || mode != ArtMode.HOLGA) return s
-        val swaps = listOf(
-            "    // The leak is light on the film: worked out here, added last (after Intensity and the Vignette), below.\n    float3 leak = float3(0.0);\n" to "",
-            "        leak = lc * p3 * (0.55 + 0.45 * a);" to "        c = screen(c, lc * p3 * (0.55 + 0.45 * a));",
-            "    float4 res4 = vignette(p, float4(mix(o.rgb, fx, a), o.a));\n    // the leak fades in with Intensity the way the Vignette does, and isn't darkened by it\n    return half4(float4(screen(res4.rgb, leak * min(1.0, amt * 2.0)), res4.a));" to
-                "    return half4(vignette(p, float4(mix(o.rgb, fx, a), o.a)));",
-        )
-        return swaps.fold(s) { acc, (from, to) -> check(from in acc) { "Plastic 0.2.80 leaks: source changed" }; acc.replace(from, to) }
-    }
+    /** A Look's shader source: the original's, unchanged, for both renderers (Crooked Light GL matches it exactly). */
+    fun lookSource(mode: ArtMode): String = ArtShaders.source(mode)
 
     /** CI only: the lab renders the same picture through AGSL as well, to compare the two renderers. */
     @Volatile var forceAgsl = false

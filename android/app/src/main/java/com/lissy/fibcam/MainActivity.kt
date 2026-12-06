@@ -911,11 +911,14 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun selectLook(m: ArtMode) {
         if (!Art.supported && m != ArtMode.OFF) { Toast.makeText(this, "Looks need Android 13 or newer.", Toast.LENGTH_SHORT).show(); return }
         if (m == art) return
+        // Crooked Light GL (Lissy, 6 Dec): choosing a different Look, Original included, turns Focus on guide off
+        // before the new Look renders, so no guide focus carries over. The guide itself stays as it is.
+        if (Art.gl) { tiltSlide?.cancel(); tiltSlide = null; follow = false }
         // each look keeps its own settings; Original just pauses the look, nothing is forgotten
         art = m; artState = Art.loadState(prefs, m); artParam = 0
         placeTiltOnGuide()
         overlay.squareGuide = art == ArtMode.HOLGA; overlay.invalidate(); updateHud()
-        save(); applyArtUi(); applyLiveArt()
+        save(); if (Art.gl) syncFollow(); applyArtUi(); applyLiveArt()
         lookTiles[m]?.let { lookScroller.reveal(it) }
     }
 
@@ -1045,8 +1048,10 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         val g = ghostBmp?.takeIf { double }
         if (g != null) ghost.visibility = if (on) View.INVISIBLE else View.VISIBLE
         if (on) lastFocus = liveFocus()
+        // the Look is worked out at the viewfinder frame's own size on screen, as the RenderEffect path does
         gp?.params = com.lissy.fibcam.gl.GlPreview.Params(if (on) art else ArtMode.OFF, artValues.copyOf(), liveSeed,
-            if (on) liveMask() else FocusMask(), if (on) g else null, blend.ordinal, blendStrength)
+            if (on) liveMask() else FocusMask(), if (on) g else null, blend.ordinal, blendStrength,
+            overlay.frame.width().roundToInt(), overlay.frame.height().roundToInt())
     }
     private fun liveFor(m: ArtMode): RuntimeShader? = if (liveMode == m) liveShader else null
 

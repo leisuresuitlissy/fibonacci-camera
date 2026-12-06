@@ -10,6 +10,7 @@ PKG=com.lissy.fibcam.gl
 ACT=$PKG/com.lissy.fibcam.MainActivity
 API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 adb wait-for-device
+adb shell wm size 1080x2400; adb shell wm density 420     # a phone-sized screen, so taps and the frame are realistic
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
 echo "API $API" > "$OUT/summary.txt"
@@ -60,6 +61,24 @@ for r in "TILT-thirds3-follow|render:TILT_SHIFT:THIRDS:0:3:follow" "TILT-triangl
          "HOLGA-default|render:HOLGA:OFF:0:0:-" "KINO-thirds3|render:KINO:THIRDS:0:3:follow"; do
   shoot "render-${r%%|*}" "${r#*|}"
 done
+# Focus on guide switches off when a different Look is chosen (and stays as it is when the same Look is tapped)
+tapText() {   # tap the first view whose text or description is exactly $1
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  local b; b=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE "(text|content-desc)=\"$1\"" | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+' | tr '\n' ' ')
+  set -- $b; [ $# -ge 4 ] && adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
+guideState() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -o 'content-desc="Focus on guide[^"]*"' | head -1; }
+adb shell am force-stop $PKG
+adb shell am start -W -n $ACT -e fibShot "look:TILT_SHIFT:6:-:follow:THIRDS:0:3" > /dev/null; sleep 10
+echo "start (Tilt shift, Depth tab, on): $(guideState)" > "$OUT/live/focus-on-guide-switch.txt"
+tapText "Tilt shift"; sleep 2; tapText "DEPTH"; sleep 2
+echo "same Look tapped again: $(guideState)" >> "$OUT/live/focus-on-guide-switch.txt"
+tapText "Plastic"; sleep 3; tapText "DEPTH"; sleep 2
+echo "after choosing Plastic: $(guideState)" >> "$OUT/live/focus-on-guide-switch.txt"
+adb exec-out screencap -p > "$OUT/live/focus-on-guide-after-look-change.png"
+tapText "Tilt shift"; sleep 3; tapText "DEPTH"; sleep 2
+echo "back on Tilt shift: $(guideState)" >> "$OUT/live/focus-on-guide-switch.txt"
+cat "$OUT/live/focus-on-guide-switch.txt" >> "$OUT/summary.txt"
 adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/live/log.txt" || true
 
 # ---- real shots: viewfinder, then the shutter; the saved original and its Look copy are pulled

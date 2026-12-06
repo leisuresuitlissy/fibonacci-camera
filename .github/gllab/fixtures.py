@@ -33,6 +33,8 @@ for i, c in enumerate([(224, 172, 140), (190, 130, 100), (150, 100, 75), (245, 2
 for i in range(0, 400, 8): dr.line([(400 + i, 700), (400 + i, 900)], fill=(255, 255, 255) if i % 16 else (0, 0, 0), width=4)
 im.save(os.path.join(lab, "orient.png"))
 
+# An elevated street scene with objects at many distances: what Tilt Shift's miniature effect is for
+subprocess.check_call([sys.executable, os.path.join(here, "scene.py"), os.path.join(lab, "elevated.png")])
 have = set(os.listdir(lab))
 photos = [f for f in ["k04.png", "k23.png"] if f in have]
 # Every Look and its controls (slot, label), as ArtMode.controls lists them in the reference build (0.2.85).
@@ -63,8 +65,13 @@ lines.append("TILT_SHIFT__desk__angled_offcentre|desk.png|TILT_SHIFT|1=30,3=75")
 lines.append("TILT_SHIFT__orient__angled_offcentre|orient.png|TILT_SHIFT|1=30,3=75")
 lines.append("TILT_SHIFT__desk__angled_narrow_soft|desk.png|TILT_SHIFT|1=70,3=20,2=0,4=100")
 lines.append("TILT_SHIFT__desk__wide_hard|desk.png|TILT_SHIFT|2=100,4=0,7=100")
+for tag, kv in [("def", ""), ("angled_offcentre", "1=62,3=40"), ("narrow_strong", "2=15,7=100"), ("wide_soft", "2=70,4=100"),
+                ("intensity100", "0=100"), ("depth25", "7=25")]:
+    lines.append(f"TILT_SHIFT__elevated__{tag}|elevated.png|TILT_SHIFT|{kv}")
+for i, n in enumerate(["off", "warm", "cool", "neutral", "mixed", "random"]):
+    lines.append(f"HOLGA__elevated__leak_{n}_50|elevated.png|HOLGA|5={i}")
 open(os.path.join(lab, "spec.txt"), "w").write("\n".join(lines) + "\n")
 # Android 10-12 (no AGSL to compare with): every Look through OpenGL at its defaults and at every control's 100%
-lite = [l for l in lines if "__def|" in l and ("__desk__" in l or "__orient__" in l) or "__all100|" in l or "angled" in l or "leak_" in l and "_full" not in l]
+lite = [l for l in lines if "__elevated__" in l or "__def|" in l and ("__desk__" in l or "__orient__" in l) or "__all100|" in l or "angled" in l or "leak_" in l and "_full" not in l]
 open(os.path.join(lab, "spec-lite.txt"), "w").write("\n".join(lite) + "\n")
 print(len(lines), "renders")

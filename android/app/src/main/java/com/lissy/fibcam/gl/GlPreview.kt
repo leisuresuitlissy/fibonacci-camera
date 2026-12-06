@@ -37,7 +37,9 @@ import java.util.concurrent.Executor
 class GlPreview(private val onError: (String) -> Unit, private val onLookError: (ArtMode, String) -> Unit) : SurfaceProcessor {
     /** What the viewfinder shows right now, set from the UI thread. */
     class Params(val mode: ArtMode, val raw: FloatArray, val seed: Float, val mask: FocusMask,
-                 val ghost: Bitmap?, val blend: Int, val strength: Float)
+                 val ghost: Bitmap?, val blend: Int, val strength: Float,
+                 /** The viewfinder frame's size on screen (px): the RenderEffect path runs the Look at exactly this size. */
+                 val frameW: Int = 0, val frameH: Int = 0)
 
     @Volatile var params = Params(ArtMode.OFF, FloatArray(9), 0f, FocusMask(), null, 0, 0f)
         set(v) { field = v; handler.post { if (lastFrameNs != 0L) draw(redraw = true) } }
@@ -169,10 +171,11 @@ class GlPreview(private val onError: (String) -> Unit, private val onLookError: 
             uprightToTexture(upd, xf)
             val p = params
             val t0 = SystemClock.elapsedRealtimeNanos()
-            // The Look is worked out at most 1440 px on the long side: about the viewfinder's own size on a phone
-            // screen, where the RenderEffect path runs it at the view's resolution.
+            // The Look is worked out at the viewfinder frame's size on screen, as the original's RenderEffect runs it
+            // there (grain, softness and blur are sized from that frame); before the first layout, at most 1440 px.
             val k = minOf(1f, 1440f / maxOf(outW, outH))
-            val fw = maxOf(1, (outW * k).toInt()); val fh = maxOf(1, (outH * k).toInt())
+            val fw = if (p.frameW > 0 && p.frameH > 0) p.frameW else maxOf(1, (outW * k).toInt())
+            val fh = if (p.frameW > 0 && p.frameH > 0) p.frameH else maxOf(1, (outH * k).toInt())
             val cam = lk.target("cam", fw, fh, mips = p.mode == ArtMode.TILT_SHIFT)
             val g = p.ghost?.takeIf { !it.isRecycled }
             lk.cameraGhost(oes, xf, cam, if (g != null) ghostTexture(g) else 0, coverXf(g, fw, fh), p.blend, p.strength)
