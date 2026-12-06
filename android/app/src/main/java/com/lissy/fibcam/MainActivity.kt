@@ -556,7 +556,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                 syncFollow(); applyArtUi()
                 if (on && art == ArtMode.TILT_SHIFT && (artValues[1] != from1 || artValues[3] != from3)) slideTilt(st, from1, from3)
                 applyLiveArt(); focusOnAnchor()
-                if (follow) showMask()
+                showMask()                                   // on or off: the circles show where the blur now sits, then fade
             }
         }
         ctxArea.addView(lookControls, lp(match, wrap))
