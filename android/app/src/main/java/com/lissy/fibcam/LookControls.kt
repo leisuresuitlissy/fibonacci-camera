@@ -172,7 +172,7 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         if (empty.visibility == VISIBLE) return 72f
         val hasChoices = choices.visibility == VISIBLE; val hasSlider = slider.visibility == VISIBLE
         return 4f + 32f + 6f + (if (hasChoices) 26f + (if (hasSlider) 6f else 0f) else 0f) + (if (hasSlider) 18f else 0f) + 12f +
-            (if (guideShown()) GUIDE_ROW else 0f)
+            (if (guideShown()) GUIDE_ROW - 8f else 0f)   // the row's own touch area stands in for most of the bottom gap
     }
 
     private fun place() {
@@ -196,7 +196,7 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
             // compact (short screens): no hairline and no state line, so the row still fits the smallest slot
             guideState.visibility = if (compact) GONE else VISIBLE
             guideLine.visibility = if (compact) GONE else VISIBLE
-            y += 18f + (if (compact) 0f else 12f)
+            y += 18f + (if (compact) 0f else 8f)
             lp(guideLine, 0f, y, w, dpi(1f))
             y += if (compact) 0f else 1f
             lp(guideRow, 0f, y, w, dpi(if (compact) 30f else 44f))
@@ -209,7 +209,7 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
     @Suppress("unused") private val locale = Locale.US
 
     private companion object {
-        /** The Focus on guide row: 12dp gap, a 1dp hairline and a 44dp row. */
-        const val GUIDE_ROW = 57f
+        /** The Focus on guide row: 8dp gap, a 1dp hairline and a 44dp row (fits a Pixel's 124dp slot in full). */
+        const val GUIDE_ROW = 53f
     }
 }
