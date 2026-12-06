@@ -1,0 +1,211 @@
+package com.lissy.fibcam.gl
+
+import android.opengl.GLES11Ext
+import android.opengl.GLES30
+import android.util.Log
+import com.lissy.fibcam.Art
+import com.lissy.fibcam.ArtMode
+import com.lissy.fibcam.ArtShaders
+import com.lissy.fibcam.FocusMask
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * PROTOTYPE. Plastic and Tilt Shift on OpenGL ES 3.0 (Android 10+), from the app's own Look source and values.
+ * Must be used on a thread with a current GLES 3 context (the live view's GL thread, or [GlOffscreen]).
+ *
+ *  - Plastic: the HOLGA AGSL body, ported by [GlslPort], in one pass. Identical maths to Android 13+.
+ *  - Tilt Shift: the same structure as TiltFx (five blur levels, each double the last, crossfaded by
+ *    TILT_LAYER's weights, sharp picture on top, then TILT_GRADE). The one part that cannot be shared is the
+ *    platform blur (RenderEffect.createBlurEffect, API 31+): here it is a separable Gaussian on a mip-mapped
+ *    copy, with HWUI's radius-to-sigma rule (0.57735 × radius + 0.5).
+ */
+class GlLooks {
+    class Target(val tex: Int, val fbo: Int, val w: Int, val h: Int, val mips: Boolean)
+
+    private val progs = HashMap<String, Int>()
+    private val targets = HashMap<String, Target>()
+    private val vao = IntArray(1).also { GLES30.glGenVertexArrays(1, it, 0) }[0]
+
+    fun program(key: String, frag: String): Int = progs.getOrPut(key) { link(GlslPort.VERT, frag, key) }
+
+    /** A reusable render target, recreated only when its size changes (the live view reuses them every frame). */
+    fun target(key: String, w: Int, h: Int, mips: Boolean = false): Target {
+        targets[key]?.let { if (it.w == w && it.h == h && it.mips == mips) return it else free(it); targets.remove(key) }
+        val t = IntArray(1); GLES30.glGenTextures(1, t, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t[0])
+        val levels = if (mips) 1 + floor(ln(max(w, h).toDouble()) / ln(2.0)).toInt() else 1
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, GLES30.GL_RGBA8, w, h)
+        params(mips)
+        val f = IntArray(1); GLES30.glGenFramebuffers(1, f, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, f[0])
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, t[0], 0)
+        check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "framebuffer $key ${w}x$h" }
+        return Target(t[0], f[0], w, h, mips).also { targets[key] = it }
+    }
+
+    fun releaseTargets() { targets.values.forEach { free(it) }; targets.clear() }
+
+    fun release() {
+        targets.values.forEach { free(it) }; targets.clear()
+        progs.values.forEach { GLES30.glDeleteProgram(it) }; progs.clear()
+    }
+
+    /**
+     * Runs [mode] over [src] (an upright picture, row 0 at the top) and returns the target holding the result.
+     * [raw] are the slider values exactly as the app stores them; [m] the focus mask from Focus.resolve.
+     */
+    fun render(mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask, src: Target): Target {
+        val w = src.w; val h = src.h
+        return when (mode) {
+            ArtMode.HOLGA -> {
+                val out = target("out", w, h)
+                pass(program("HOLGA", GlslPort.fragment(ArtShaders.source(ArtMode.HOLGA))), out) { p ->
+                    lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, src.tex)
+                }
+                out
+            }
+            ArtMode.TILT_SHIFT -> tilt(raw, seed, m, src)
+            else -> error("prototype covers Plastic and Tilt Shift only")
+        }
+    }
+
+    private fun tilt(raw: FloatArray, seed: Float, m: FocusMask, src: Target): Target {
+        val mode = ArtMode.TILT_SHIFT
+        val w = src.w; val h = src.h
+        val r = radius(Art.eff(mode, raw), min(w, h).toFloat())
+        val grade = program("TILT_GRADE", GlslPort.fragment(ArtShaders.TILT_GRADE))
+        val out = target("out", w, h)
+        if (r < 1f) {   // TiltFx: no blur, just the grade
+            pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, src.tex) }
+            return out
+        }
+        check(src.mips) { "Tilt Shift needs a mip-mapped source" }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, src.tex)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        val gauss = program("GAUSS", GlslPort.GAUSS)
+        val maxLod = floor(ln(max(w, h).toDouble()) / ln(2.0)).toInt()
+        val levels = floatArrayOf(0.0625f, 0.125f, 0.25f, 0.5f, 1f).mapIndexed { i, k ->
+            val sigma = 0.57735f * r * k + 0.5f
+            // work on a copy 2^lod smaller, keeping at least 2.5 px of sigma there
+            val lod = max(0, min(maxLod - 2, floor(ln(sigma / 2.5) / ln(2.0)).toInt()))
+            val lw = max(1, w shr lod); val lh = max(1, h shr lod)
+            val s = sigma / (1 shl lod)
+            val taps = min(48, ceil(3f * s).toInt())
+            val tmp = target("blurH$i", lw, lh); val dst = target("blur$i", lw, lh)
+            pass(gauss, tmp) { p ->
+                bind(p, "src", 0, src.tex); u1(p, "lod", lod.toFloat()); u2(p, "dir", 1f / lw, 0f)
+                u2(p, "outSize", lw.toFloat(), lh.toFloat()); u1(p, "sigma", s); GLES30.glUniform1i(loc(p, "taps"), taps)
+            }
+            pass(gauss, dst) { p ->
+                bind(p, "src", 0, tmp.tex); u1(p, "lod", 0f); u2(p, "dir", 0f, 1f / lh)
+                u2(p, "outSize", lw.toFloat(), lh.toFloat()); u1(p, "sigma", s); GLES30.glUniform1i(loc(p, "taps"), taps)
+            }
+            dst
+        }
+        val comp = target("comp", w, h)
+        pass(program("TILT_COMPOSE", GlslPort.TILT_COMPOSE), comp) { p ->
+            lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, src.tex)
+            levels.forEachIndexed { i, t -> bind(p, "b$i", i + 1, t.tex) }
+        }
+        pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m); bind(p, "content_tex", 0, comp.tex) }
+        return out
+    }
+
+    /** Copies the camera's external texture into [dst], upright, through [xf] (see GlslPort.CAMERA). */
+    fun camera(oes: Int, xf: FloatArray, dst: Target) {
+        pass(program("CAMERA", GlslPort.CAMERA), dst) { p ->
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oes)
+            GLES30.glUniform1i(loc(p, "cam"), 0)
+            GLES30.glUniformMatrix4fv(loc(p, "xf"), 1, false, xf, 0)
+            u2(p, "outSize", dst.w.toFloat(), dst.h.toFloat())
+        }
+    }
+
+    /** Draws [src] onto the current window surface, fitted into the box (window pixels, origin bottom left). */
+    fun blit(src: Target, viewW: Int, viewH: Int, x: Float, y: Float, bw: Float, bh: Float) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, viewW, viewH)
+        val p = program("BLIT", GlslPort.BLIT)
+        GLES30.glUseProgram(p)
+        bind(p, "src", 0, src.tex)
+        GLES30.glUniform4f(loc(p, "box"), x, y, bw, bh)
+        draw()
+    }
+
+    // ---- uniforms, the same values Art.setUniforms gives the AGSL shaders
+    private fun lookUniforms(p: Int, mode: ArtMode, raw: FloatArray, w: Int, h: Int, seed: Float, m: FocusMask) {
+        val v = Art.eff(mode, raw)
+        u2(p, "org", 0f, 0f); u2(p, "res", w.toFloat(), h.toFloat()); u2(p, "content_size", w.toFloat(), h.toFloat())
+        u1(p, "amt", v.getOrElse(0) { 0f }); u1(p, "p1", v.getOrElse(1) { 0f })
+        u1(p, "p2", v.getOrElse(2) { 0f }); u1(p, "p3", v.getOrElse(3) { 0f })
+        u1(p, "seed", seed); u1(p, "lks", v.getOrElse(5) { 0f }); u1(p, "p4", v.getOrElse(6) { 0f }); u1(p, "vgn", v.getOrElse(8) { 0f })
+        GLES30.glUniform4f(loc(p, "msk"), m.cx, m.cy, m.angle, m.type.toFloat())
+        GLES30.glUniform3f(loc(p, "msz"), m.size, m.feather, m.strength)
+    }
+
+    private fun loc(p: Int, n: String) = GLES30.glGetUniformLocation(p, n)
+    private fun u1(p: Int, n: String, a: Float) = GLES30.glUniform1f(loc(p, n), a)
+    private fun u2(p: Int, n: String, a: Float, b: Float) = GLES30.glUniform2f(loc(p, n), a, b)
+    private fun bind(p: Int, n: String, unit: Int, tex: Int) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
+        GLES30.glUniform1i(loc(p, n), unit)
+    }
+
+    private inline fun pass(prog: Int, dst: Target, setup: (Int) -> Unit) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, dst.fbo)
+        GLES30.glViewport(0, 0, dst.w, dst.h)
+        GLES30.glUseProgram(prog)
+        setup(prog)
+        draw()
+    }
+
+    private fun draw() {
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+    }
+
+    private fun free(t: Target) {
+        GLES30.glDeleteFramebuffers(1, intArrayOf(t.fbo), 0); GLES30.glDeleteTextures(1, intArrayOf(t.tex), 0)
+    }
+
+    companion object {
+        private const val TAG = "GlLab"
+
+        /** A mip-mapped texture for a picture, linear and clamped (the AGSL path's CLAMP tile mode). */
+        fun params(mips: Boolean) {
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, if (mips) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        }
+
+        /** TiltFx.radius, copied so this path never loads the API 33 TiltFx class on Android 10–12. */
+        fun radius(v: FloatArray, s: Float): Float {
+            val a = v[0]
+            val ramp = if (a < 0.5f) a * 2f else 1f + (a - 0.5f) * 0.5f
+            return s * 0.11f * v.getOrElse(7) { 0f } * ramp
+        }
+
+        fun link(vs: String, fs: String, name: String): Int {
+            fun compile(type: Int, src: String): Int {
+                val s = GLES30.glCreateShader(type)
+                GLES30.glShaderSource(s, src); GLES30.glCompileShader(s)
+                val ok = IntArray(1); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
+                if (ok[0] == 0) { val log = GLES30.glGetShaderInfoLog(s); Log.e(TAG, "$name: $log"); error("shader $name: $log") }
+                return s
+            }
+            val p = GLES30.glCreateProgram()
+            GLES30.glAttachShader(p, compile(GLES30.GL_VERTEX_SHADER, vs))
+            GLES30.glAttachShader(p, compile(GLES30.GL_FRAGMENT_SHADER, fs))
+            GLES30.glLinkProgram(p)
+            val ok = IntArray(1); GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0)
+            if (ok[0] == 0) { val log = GLES30.glGetProgramInfoLog(p); Log.e(TAG, "$name link: $log"); error("link $name: $log") }
+            return p
+        }
+    }
+}

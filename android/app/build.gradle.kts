@@ -26,6 +26,12 @@ android {
     productFlavors {
         create("direct") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "true") }
         create("play") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "false") }
+        // PROTOTYPE (gl-looks-prototype branch only): the OpenGL ES Looks lab as its own app, installed next to
+        // Crooked Light instead of over it. No updater.
+        create("gllab") {
+            dimension = "distribution"; applicationIdSuffix = ".gl"; versionNameSuffix = "-gl"
+            buildConfigField("boolean", "UPDATER_ENABLED", "false")
+        }
     }
 
     // One fixed key, committed on purpose: every build is signed the same way, so a new APK

@@ -12,6 +12,8 @@ name: Android APK
 # Only pushes to main publish. Other branches build the APK and render the screens for checking, and stop there.
 on:
   push:
+    # the OpenGL prototype branch has its own workflow (gl-lab.yml) and must never touch android-ui-check
+    branches-ignore: ['gl-looks-prototype']
     paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/android-shots.sh']
   workflow_dispatch:
 

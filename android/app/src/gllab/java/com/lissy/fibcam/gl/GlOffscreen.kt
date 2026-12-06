@@ -1,0 +1,73 @@
+package com.lissy.fibcam.gl
+
+import android.graphics.Bitmap
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLExt
+import android.opengl.GLES30
+import android.opengl.GLUtils
+import com.lissy.fibcam.ArtMode
+import com.lissy.fibcam.FocusMask
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
+
+/**
+ * PROTOTYPE. Saved photos through [GlLooks]: a private GLES 3 context on its own thread, the photo in as a
+ * texture, the finished picture read back into a software bitmap (the OpenGL counterpart of Art.render).
+ */
+object GlOffscreen {
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, "gl-offscreen") }
+    private var display = EGL14.EGL_NO_DISPLAY
+    private var context = EGL14.EGL_NO_CONTEXT
+    private var surface = EGL14.EGL_NO_SURFACE
+    private var looks: GlLooks? = null
+    var maxTexture = 0; private set
+
+    /** Blocks until the photo is rendered. Photos larger than the GPU's texture limit are scaled down to fit. */
+    fun render(src: Bitmap, mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask): Bitmap =
+        thread.submit<Bitmap> { renderNow(src, mode, raw, seed, m) }.get()
+
+    private fun setup() {
+        if (looks != null) return
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val ver = IntArray(2); check(EGL14.eglInitialize(display, ver, 0, ver, 1))
+        val cfg = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
+        EGL14.eglChooseConfig(display, intArrayOf(
+            EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE), 0, cfg, 0, 1, n, 0)
+        check(n[0] > 0) { "no GLES 3 config" }
+        context = EGL14.eglCreateContext(display, cfg[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+        check(context != EGL14.EGL_NO_CONTEXT) { "no GLES 3 context" }
+        surface = EGL14.eglCreatePbufferSurface(display, cfg[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+        check(EGL14.eglMakeCurrent(display, surface, surface, context))
+        val mx = IntArray(1); GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, mx, 0); maxTexture = mx[0]
+        looks = GlLooks()
+    }
+
+    private fun renderNow(src0: Bitmap, mode: ArtMode, raw: FloatArray, seed: Float, m: FocusMask): Bitmap {
+        setup()
+        val lk = looks!!
+        val longSide = maxOf(src0.width, src0.height)
+        val src = if (longSide <= maxTexture) src0 else {
+            val k = maxTexture.toFloat() / longSide
+            Bitmap.createScaledBitmap(src0, (src0.width * k).toInt(), (src0.height * k).toInt(), true)
+        }
+        val w = src.width; val h = src.height
+        val input = lk.target("photo", w, h, mips = mode == ArtMode.TILT_SHIFT)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input.tex)
+        GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, src)
+        val out = lk.render(mode, raw, seed, m, input)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out.fbo)
+        val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        val err = GLES30.glGetError(); check(err == GLES30.GL_NO_ERROR) { "GL error $err" }
+        // row 0 of the framebuffer is the top of the picture (see GlslPort), so no flip
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        buf.rewind(); bmp.copyPixelsFromBuffer(buf)
+        if (src !== src0) src.recycle()
+        lk.releaseTargets()   // full-size photos: keep the compiled programs, free the big textures
+        return bmp
+    }
+}

@@ -1,0 +1,87 @@
+name: GL prototype
+# PROTOTYPE (branch gl-looks-prototype only). Builds the separate "Crooked Light GL" app (com.lissy.fibcam.gl),
+# renders the same images through the AGSL and OpenGL paths on an Android 13 emulator, runs the live
+# viewfinder and a saved photo on Android 10 and 12 emulators, and publishes everything to its own
+# prerelease tag (gl-prototype). Never touches android-ui-check, android-latest or looklab.
+on:
+  push:
+    branches: ['gl-looks-prototype']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: Build the prototype app
+        working-directory: android
+        run: gradle assembleGllabRelease --stacktrace
+      - run: cp android/app/build/outputs/apk/gllab/release/app-gllab-release.apk crooked-light-gl-prototype.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: crooked-light-gl-prototype.apk }
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 31, 33]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - name: Fixtures
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          mkdir -p lab
+          for i in 04 07 13 23; do curl -fsSL --max-time 30 "http://r0k.us/graphics/kodak/kodak/kodim$i.png" -o "lab/k$i.png" || rm -f "lab/k$i.png"; done
+          python3 .github/gllab/fixtures.py lab
+          ls -la lab
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: bash .github/gllab/run.sh crooked-light-gl-prototype.apk lab out
+      - run: cd out && zip -qr ../gl-api${{ matrix.api }}.zip . && cd .. && ls -la gl-api${{ matrix.api }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ matrix.api }}
+          path: gl-api${{ matrix.api }}.zip
+
+  publish:
+    needs: [build, emulator]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dl, merge-multiple: true }
+      - run: ls -la dl
+      - uses: ncipollo/release-action@v1
+        with:
+          tag: gl-prototype
+          commit: ${{ github.sha }}
+          name: Crooked Light GL prototype (not a release)
+          body: OpenGL ES prototype for Plastic and Tilt Shift, built from ${{ github.sha }}. Installs as a separate app (com.lissy.fibcam.gl) next to Crooked Light.
+          artifacts: dl/*
+          allowUpdates: true
+          replacesArtifacts: true
+          removeArtifacts: true
+          prerelease: true
+          makeLatest: false

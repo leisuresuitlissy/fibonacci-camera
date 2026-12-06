@@ -1,0 +1,129 @@
+package com.lissy.fibcam.gl
+
+import com.lissy.fibcam.ArtShaders
+
+/**
+ * PROTOTYPE. Turns the app's AGSL Look source (ArtShaders, untouched) into GLSL ES 3.00 at runtime, so the
+ * OpenGL path runs the very same Look code and tuning as the Android 13+ path. Same idea as
+ * tools/gen_metal.py, but simpler: GLSL functions can read uniforms directly, so the helpers need no rewiring.
+ *
+ * Coordinates: every pass renders into an offscreen texture whose row 0 is the top of the picture, so
+ * gl_FragCoord.xy is exactly AGSL's local pixel position p (pixel centres at +0.5, y down).
+ * `content.eval(p)` becomes a texture read at p / content_size (linear filtering, clamped at the edges).
+ */
+object GlslPort {
+    private val WORDS = listOf(
+        "half4" to "vec4", "half3" to "vec3", "half2" to "vec2", "half" to "float",
+        "float4x4" to "mat4", "float3x3" to "mat3", "float2x2" to "mat2",
+        "float4" to "vec4", "float3" to "vec3", "float2" to "vec2",
+        "int4" to "ivec4", "int3" to "ivec3", "int2" to "ivec2",
+        "bool4" to "bvec4", "bool3" to "bvec3", "bool2" to "bvec2",
+    )
+
+    const val HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+
+    /** The AGSL source of a Look body, as GLSL with `vec4 lookMain(vec2 p)` (no `main` of its own). */
+    fun body(agsl: String, needMain: Boolean = true): String {
+        var s = agsl.replace(
+            "uniform shader content;",
+            "uniform sampler2D content_tex;\nuniform vec2 content_size;\nvec4 content_eval(vec2 q) { return texture(content_tex, q / content_size); }",
+        )
+        s = s.replace("content.eval(", "content_eval(")
+        for ((a, b) in WORDS) s = Regex("\\b$a\\b").replace(s, b)
+        s = Regex("\\bvec4\\s+main\\s*\\(\\s*vec2\\s+p\\s*\\)").replace(s, "vec4 lookMain(vec2 p)")
+        require(!needMain || "lookMain" in s) { "no main(float2 p) in shader" }
+        return s
+    }
+
+    /** A complete fragment shader: the ported Look, run at gl_FragCoord. */
+    fun fragment(agsl: String): String = HEAD + body(agsl) + """
+
+out vec4 fragColor;
+void main() { fragColor = lookMain(gl_FragCoord.xy); }
+"""
+
+    /**
+     * Tilt Shift's layer blend (TiltFx's five TILT_LAYER passes plus the SRC_OVER chain) as one pass: it reads the
+     * sharp picture and the five blur levels, and weights each exactly as TILT_LAYER does.
+     */
+    val TILT_COMPOSE: String get() = HEAD + body(ArtShaders.COMMON, needMain = false) + """
+uniform sampler2D b0; uniform sampler2D b1; uniform sampler2D b2; uniform sampler2D b3; uniform sampler2D b4;
+out vec4 fragColor;
+float layerT(vec2 p) {
+    vec2 d = (uvOf(p) - msk.xy) * vec2(res.x / res.y, 1.0);
+    float u = clamp((abs(dot(d, vec2(-sin(msk.z), cos(msk.z)))) - msz.x) / bandFeather(), 0.0, 1.0);
+    return inFrame(p) && msk.w > 0.5 ? u * 5.0 : 0.0;
+}
+vec4 lyrOf(vec4 c, float t, float i) { return c * (1.0 - clamp(t - i, 0.0, 1.0)); }
+vec4 over(vec4 dst, vec4 src) { return src + dst * (1.0 - src.a); }
+void main() {
+    vec2 p = gl_FragCoord.xy;
+    vec2 uv = p / content_size;
+    float t = layerT(p);
+    // b0..b4: blur at 1/16, 1/8, 1/4, 1/2 and all of the radius (TiltFx: blur(0.0625) .. blur(1))
+    vec4 comp = over(texture(b4, uv), lyrOf(texture(b3, uv), t, 4.0));
+    comp = over(comp, lyrOf(texture(b2, uv), t, 3.0));
+    comp = over(comp, lyrOf(texture(b1, uv), t, 2.0));
+    comp = over(comp, lyrOf(texture(b0, uv), t, 1.0));
+    comp = over(comp, lyrOf(content_eval(p), t, 0.0));
+    fragColor = comp;
+}
+"""
+
+    /**
+     * One direction of a separable Gaussian, reading [src] at mip level [lod] (a box-filtered copy 2^lod smaller)
+     * and writing a texture of that size. sigma is in the output's pixels.
+     */
+    const val GAUSS = HEAD + """
+uniform sampler2D src;
+uniform float lod;
+uniform vec2 dir;       // one output pixel along the blur direction, in uv
+uniform vec2 outSize;
+uniform float sigma;
+uniform int taps;
+out vec4 fragColor;
+void main() {
+    vec2 uv = gl_FragCoord.xy / outSize;
+    float w0 = 1.0;
+    vec4 acc = textureLod(src, uv, lod);
+    for (int i = 1; i <= 48; i++) {
+        if (i > taps) break;
+        float fi = float(i);
+        float w = exp(-0.5 * fi * fi / (sigma * sigma));
+        acc += (textureLod(src, uv + dir * fi, lod) + textureLod(src, uv - dir * fi, lod)) * w;
+        w0 += 2.0 * w;
+    }
+    fragColor = acc / w0;
+}
+"""
+
+    const val VERT = "#version 300 es\nvoid main() { vec2 q = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(q * 2.0 - 1.0, 0.0, 1.0); }\n"
+
+    /**
+     * The camera frame (external OES texture) into an upright picture with row 0 at the top. [xf] maps the
+     * output's uv (y down) to the frame's texture coordinates: CameraX's rotation and crop, then the
+     * SurfaceTexture's own matrix.
+     */
+    const val CAMERA = "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision highp float;\n" + """
+uniform samplerExternalOES cam;
+uniform mat4 xf;
+uniform vec2 outSize;
+out vec4 fragColor;
+void main() {
+    vec2 uv = gl_FragCoord.xy / outSize;
+    fragColor = vec4(texture(cam, (xf * vec4(uv, 0.0, 1.0)).xy).rgb, 1.0);
+}
+"""
+
+    /** A finished picture onto the screen, fitted into [box] (x, y, w, h in window pixels, y up). */
+    const val BLIT = HEAD + """
+uniform sampler2D src;
+uniform vec4 box;
+out vec4 fragColor;
+void main() {
+    vec2 uv = (gl_FragCoord.xy - box.xy) / box.zw;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    fragColor = vec4(texture(src, vec2(uv.x, 1.0 - uv.y)).rgb, 1.0);
+}
+"""
+}
