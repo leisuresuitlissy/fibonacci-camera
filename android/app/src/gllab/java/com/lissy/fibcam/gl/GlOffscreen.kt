@@ -59,13 +59,25 @@ object GlOffscreen {
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, src)
         val out = lk.render(mode, raw, seed, m, input)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out.fbo)
-        val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
-        val err = GLES30.glGetError(); check(err == GLES30.GL_NO_ERROR) { "GL error $err" }
-        // row 0 of the framebuffer is the top of the picture (see GlslPort), so no flip
+        // Read back in strips: a direct buffer lives on the Java heap on Android, and a whole 12 MP frame
+        // (48 MB) can exceed a small heap. Row 0 of the framebuffer is the top of the picture, so no flip.
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        buf.rewind(); bmp.copyPixelsFromBuffer(buf)
+        val canvas = android.graphics.Canvas(bmp)
+        val rows = maxOf(1, minOf(h, (4 shl 20) / (w * 4)))
+        val buf = ByteBuffer.allocateDirect(w * rows * 4).order(ByteOrder.nativeOrder())
+        val strip = Bitmap.createBitmap(w, rows, Bitmap.Config.ARGB_8888)
+        var y = 0
+        while (y < h) {
+            val n = minOf(rows, h - y)
+            buf.rewind()
+            GLES30.glReadPixels(0, y, w, n, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+            buf.rewind(); strip.copyPixelsFromBuffer(buf)
+            canvas.drawBitmap(strip, android.graphics.Rect(0, 0, w, n), android.graphics.Rect(0, y, w, y + n), null)
+            y += n
+        }
+        strip.recycle()
+        val err = GLES30.glGetError(); check(err == GLES30.GL_NO_ERROR) { "GL error $err" }
         if (src !== src0) src.recycle()
         lk.releaseTargets()   // full-size photos: keep the compiled programs, free the big textures
         return bmp

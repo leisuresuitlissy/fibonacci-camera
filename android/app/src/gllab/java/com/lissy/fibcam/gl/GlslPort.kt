@@ -9,7 +9,9 @@ import com.lissy.fibcam.ArtShaders
  *
  * Coordinates: every pass renders into an offscreen texture whose row 0 is the top of the picture, so
  * gl_FragCoord.xy is exactly AGSL's local pixel position p (pixel centres at +0.5, y down).
- * `content.eval(p)` becomes a texture read at p / content_size (linear filtering, clamped at the edges).
+ * `content.eval(p)` becomes a texture read at p / content_size (linear filtering, clamped at the edges), always
+ * from the full-size level: the blur taps are jittered per pixel, so an automatic mip choice would read a
+ * blurry low-resolution copy (it brightened Tilt Shift's local-contrast step by ~10 levels at Depth 0).
  */
 object GlslPort {
     private val WORDS = listOf(
@@ -26,7 +28,7 @@ object GlslPort {
     fun body(agsl: String, needMain: Boolean = true): String {
         var s = agsl.replace(
             "uniform shader content;",
-            "uniform sampler2D content_tex;\nuniform vec2 content_size;\nvec4 content_eval(vec2 q) { return texture(content_tex, q / content_size); }",
+            "uniform sampler2D content_tex;\nuniform vec2 content_size;\nvec4 content_eval(vec2 q) { return textureLod(content_tex, q / content_size, 0.0); }",
         )
         s = s.replace("content.eval(", "content_eval(")
         for ((a, b) in WORDS) s = Regex("\\b$a\\b").replace(s, b)
