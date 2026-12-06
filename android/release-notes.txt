@@ -4,4 +4,3 @@ New photos save to the Crooked Light album, with the Look and guide recorded in 
 Focus on guide: a switch on each Look's Depth tab
 Plastic: natural skin tones and stronger light leaks. Tilt Shift: a truer miniature effect
 Double exposure: a labelled button and a simpler panel
-This version has no in-app updater: later versions come as a new download
