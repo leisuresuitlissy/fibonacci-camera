@@ -8,6 +8,11 @@ on:
   push:
     branches: ['gl-looks-prototype']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the APK to gl-prototype (false = checks only, results go to the gl-checks prerelease)'
+        type: boolean
+        default: true
 permissions:
   contents: write
 jobs:
@@ -100,9 +105,30 @@ jobs:
           name: out-${{ matrix.api }}
           path: gl-api${{ matrix.api }}.zip
 
+  checks-only:
+    needs: [build, emulator]
+    if: always() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && !inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dl, merge-multiple: true }
+      - run: rm -f dl/*.apk dl/latest.json && ls -la dl
+      - uses: ncipollo/release-action@v1
+        with:
+          tag: gl-checks
+          commit: ${{ github.sha }}
+          name: Crooked Light GL checks (test results only, no app)
+          body: Emulator results for ${{ github.sha }}. Not an app release.
+          artifacts: dl/*
+          allowUpdates: true
+          replacesArtifacts: true
+          removeArtifacts: true
+          prerelease: true
+          makeLatest: false
+
   publish:
     needs: [build, emulator]
-    if: always() && needs.build.result == 'success'
+    if: always() && needs.build.result == 'success' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

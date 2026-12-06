@@ -34,7 +34,8 @@ adb logcat -c
 shoot() {   # name, fibShot spec
   adb shell am force-stop $PKG
   adb shell am start -W -n $ACT -e fibShot "$2" > /dev/null
-  sleep 7
+  # the emulator's fake camera can take several seconds to deliver frames after a cold start
+  sleep 12
   adb exec-out screencap -p > "$OUT/live/$1.png"
 }
 shoot launch-OFF "look:OFF:0"
@@ -62,27 +63,32 @@ done
 adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/live/log.txt" || true
 
 # ---- real shots: viewfinder, then the shutter; the saved original and its Look copy are pulled
-take() {   # name, fibShot spec
+take() {   # name, fibShot spec, optional "x y" to tap first (moves the band / sharp spot with Focus on guide off)
+  local name="$1" spec="$2" tap="${3:-}"
   adb shell am force-stop $PKG; adb logcat -c
-  adb shell am start -W -n $ACT -e fibShot "$2" > /dev/null
-  sleep 8
-  adb exec-out screencap -p > "$OUT/shots/$1-viewfinder.png"
+  adb shell am start -W -n $ACT -e fibShot "$spec" > /dev/null
+  sleep 12
+  if [ -n "$tap" ]; then adb shell input tap $tap; sleep 3; fi
+  adb exec-out screencap -p > "$OUT/shots/$name-viewfinder.png"
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   b=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'content-desc="Take photo"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
   set -- $b
   if [ $# -ge 4 ]; then adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); else adb shell input tap 540 2150; fi
   sleep 14
-  adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/shots/$1-log.txt" 2>/dev/null || true
+  adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/shots/$name-log.txt" 2>/dev/null || true
 }
-adb shell rm -rf "/sdcard/Pictures/Crooked Light GL" || true
-take tilt-angled-focus-on-guide "look:TILT_SHIFT:3:-:follow:THIRDS:0:3"
-take tilt-focus-on-guide-off "look:TILT_SHIFT:1:-:-:THIRDS:0:3"
+adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
+take tilt-focus-on-guide-on "look:TILT_SHIFT:3:-:follow:THIRDS:0:3"
+take tilt-focus-on-guide-on-triangle "look:TILT_SHIFT:1:-:follow:TRIANGLES:0:1"
+# Focus on guide off: Angle 75% (22.5 degrees), then a tap low and right moves the band off-centre
+take tilt-angled-offcentre-guide-off "look:TILT_SHIFT:3:-:-:THIRDS:0:0:set75" "700 1150"
+take plastic-depth-tap "look:HOLGA:5:1:-:THIRDS:0:0" "760 700"
 take plastic-default "look:HOLGA:0"
 take kino-default "look:KINO:0"
 adb pull "/sdcard/Pictures/Crooked Light GL/." "$OUT/saved/" > /dev/null 2>&1 || true
 ls -la "$OUT/saved" > "$OUT/saved-list.txt" 2>&1
 # the original app's folder must not have received anything from GL
-adb shell ls "/sdcard/Pictures/Crooked Light" > "$OUT/original-folder.txt" 2>&1 || true
+adb shell 'ls "/sdcard/Pictures/Crooked Light"' > "$OUT/original-folder.txt" 2>&1 || true
 
 # ---- the editor: every Look through the camera's save path and the editor's (EditParity), now on OpenGL
 adb logcat -c
@@ -98,6 +104,13 @@ adb shell am force-stop $PKG
 D=/sdcard/Android/data/$PKG/files/lab
 adb shell mkdir -p $D
 SPEC=spec-lite.txt; [ "$API" -ge 33 ] && SPEC=spec.txt
+if [ "$API" = "30" ]; then
+  # Android 11's storage rules stop adb writing into an app's Android/data folder, so the lab's pictures can't be
+  # pushed there; the comparison runs on 10, 12, 13 and 15 instead.
+  echo "lab skipped on Android 11 (adb can't write the app's folder there)" >> "$OUT/summary.txt"
+  SPEC=""
+fi
+if [ -n "$SPEC" ]; then
 for f in "$LAB"/*.png "$LAB"/*.jpg; do adb push "$f" $D/ > /dev/null; done
 adb push "$LAB/$SPEC" $D/spec.txt > /dev/null
 adb shell rm -rf $D/out $D/done
@@ -106,12 +119,19 @@ adb shell am start -W -n $ACT -e fibShot batch > /dev/null
 total=$(grep -c . "$LAB/$SPEC")
 for i in $(seq 1 900); do
   if adb shell ls $D/done > /dev/null 2>&1; then echo "lab done"; break; fi
+  if [ $i -eq 24 ] && [ "$(adb shell ls $D/out 2>/dev/null | wc -l)" -eq 0 ]; then echo "lab produced nothing in 2 minutes" | tee -a "$OUT/summary.txt"; break; fi
   [ $((i % 10)) -eq 0 ] && echo "lab files $(adb shell ls $D/out 2>/dev/null | wc -l) (spec $total)"
   sleep 5
 done
 adb pull "$D/out/." "$OUT/compare/" > /dev/null
 adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/compare-log.txt" || true
 echo "lab spec $SPEC: $total lines, $(ls "$OUT/compare" | grep -c '\.jpg$') rendered, $(ls "$OUT/compare" | grep -c '\.err$') errors" >> "$OUT/summary.txt"
+fi
 grep -h "LOOK FAILED\|LIVE FAILED\|FATAL" "$OUT"/live/log.txt "$OUT"/shots/*-log.txt "$OUT/compare-log.txt" >> "$OUT/summary.txt" 2>/dev/null || true
 grep -h "LIVE " "$OUT/live/log.txt" | sed 's/^.*LIVE /LIVE /' | sort | uniq | head -40 >> "$OUT/summary.txt" || true
+echo "--- saved"; cat "$OUT/saved-list.txt"
+echo "--- original app folder"; cat "$OUT/original-folder.txt"
+echo "--- parity"; cat "$OUT/parity/report.txt" 2>/dev/null | head -80; grep -h "fibParity" "$OUT/parity-log.txt" | tail -5
+echo "--- GL log (live)"; grep -v "^-" "$OUT/live/log.txt" | head -60
+for f in "$OUT"/shots/*-log.txt; do echo "--- $f"; grep -h "SHOT\|FAILED\|AndroidRuntime" "$f" | head -5; done
 cat "$OUT/summary.txt"
