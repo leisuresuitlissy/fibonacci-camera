@@ -305,8 +305,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (shot == "settings") root.post { openSettings() }
         renderShot?.let { r -> root.post { showRenderTest(r) } }
         if (evAtStart) root.postDelayed({ openEv() }, 2500)
-        Updater.listener = { st -> runOnUiThread { onUpdateStatus(st) } }
-        analysisExecutor.execute { Updater.cleanUp(this) }     // the first check happens in onResume
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else askCamera.launch(Manifest.permission.CAMERA)
     }
@@ -347,17 +345,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         loadThumb()
         galleryView?.setCanAskForMore(!fullPhotoAccess())
         galleryView?.reload()                              // back from Share, Edit or Settings: ticks are kept
-        if (shot == null) {
-            checkForUpdate(manual = false)                 // throttled to every six hours inside
-            pendingInstall?.let { f -> if (canInstall()) { pendingInstall = null; launchInstall(f) } }
-            overlay.postDelayed({ maybeOfferUpdate() }, 1500)
-        }
     }
 
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        lastTouch = SystemClock.uptimeMillis()
-        return super.dispatchTouchEvent(ev)
-    }
 
     override fun onPause() {
         super.onPause()
@@ -1224,31 +1213,16 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
     }
 
-    private var settingsStatus: TextView? = null
-    private var settingsAction: TextView? = null
-
     private fun showAbout() {
         sheet { box, dlg ->
             box.addView(label("Crooked Light", 17f, cText, T.semibold))
-            box.addView(label("Version ${Updater.installedName(this)} (build ${Updater.installedCode(this)})", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(14f)) })
-            if (!Updater.enabled) {
-                box.addView(label("Updates come through Google Play.", 12f, cMuted).apply { setPadding(0, 0, 0, dpi(12f)) })
-            } else {
-                settingsStatus = label("", 12.5f, cGold).apply { setPadding(0, 0, 0, dpi(12f)) }
-                box.addView(settingsStatus)
-                settingsAction = sheetButton("Check for updates", false) { onSettingsAction() }
-                box.addView(settingsAction, LinearLayout.LayoutParams(match, wrap))
-                onUpdateStatus(Updater.status)
-            }
+            val info = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
+            box.addView(label("Version ${info?.versionName ?: ""} (build ${info?.longVersionCode ?: ""})", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(14f)) })
             box.addView(sheetButton("Done", true) { dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
-            dlg.setOnDismissListener { settingsStatus = null; settingsAction = null }
         }
     }
 
     // =========================================================== sheets
-    private var lastTouch = 0L
-    private var offered: Updater.Release? = null      // the release waiting for a quiet moment to be offered
-    private var pendingInstall: java.io.File? = null  // a verified APK waiting on the "install unknown apps" permission
 
     /** A dark sheet in the app's own style. */
     private fun sheet(build: (LinearLayout, android.app.Dialog) -> Unit): android.app.Dialog {
@@ -1657,128 +1631,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         root.addView(text("$mode · $g $variant · anchor $anc · ${if (fol) "follow" else "no follow"} · ${p.getOrNull(6) ?: "defaults"}", 12f, T.IVORY, T.medium).apply {
             setBackgroundColor(T.alpha(T.CARBON, 0.8f)); setPadding(dpi(8f), dpi(6f), dpi(8f), dpi(6f))
         }, lp(wrap, wrap, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dpi(40f) })
-    }
-
-    // =========================================================== updates
-    private fun onSettingsAction() {
-        when (val st = Updater.status) {
-            is Updater.Status.Available -> startDownload(st.r)
-            is Updater.Status.Downloading -> confirmCancel()
-            is Updater.Status.Ready -> installOrAsk(st.apk)
-            is Updater.Status.Checking -> {}
-            else -> checkForUpdate(manual = true)
-        }
-    }
-
-    private fun checkForUpdate(manual: Boolean) {
-        if (!Updater.enabled) return
-        analysisExecutor.execute {
-            val r = Updater.check(this, prefs, manual)
-            runOnUiThread {
-                if (r != null) { offered = r; if (manual) showUpdateOffer(r) else maybeOfferUpdate() }
-            }
-        }
-    }
-
-    /** Offers an update only at a quiet moment: the camera screen in front, and no touches for a few seconds. */
-    private fun maybeOfferUpdate() {
-        val r = offered ?: return
-        if (isFinishing || !hasWindowFocus() || SystemClock.uptimeMillis() - lastTouch < 5000) {
-            overlay.postDelayed({ maybeOfferUpdate() }, 4000); return
-        }
-        showUpdateOffer(r)
-    }
-
-    private fun showUpdateOffer(r: Updater.Release) {
-        offered = null
-        sheet { box, dlg ->
-            box.addView(label("Update available", 17f, cText, T.semibold))
-            box.addView(label("Crooked Light v${r.versionName} is ready to install.", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(12f)) })
-            if (r.notes.isNotEmpty()) {
-                box.addView(label("WHAT'S NEW", 10f, cGold, mono, 0.13f))
-                for (n in r.notes) box.addView(label("·  $n", 13f, cText).apply { setPadding(0, dpi(5f), 0, 0) })
-            }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(18f), 0, 0) }
-            row.addView(sheetButton("Not now", false) { Updater.dismiss(prefs, r); dlg.dismiss() },
-                LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dpi(10f) })
-            row.addView(sheetButton("Download update", true) { dlg.dismiss(); startDownload(r) }, LinearLayout.LayoutParams(0, wrap, 1.4f))
-            box.addView(row)
-        }
-    }
-
-    private fun startDownload(r: Updater.Release) {
-        if (Updater.status is Updater.Status.Downloading) return
-        Thread {
-            val (apk, err) = Updater.download(this, r)
-            runOnUiThread {
-                when {
-                    apk != null -> installOrAsk(apk)
-                    err != null -> sheet { box, dlg ->
-                        box.addView(label("Update not installed", 17f, cText, T.semibold))
-                        box.addView(label(err, 13f, cMuted).apply { setPadding(0, dpi(8f), 0, dpi(16f)) })
-                        box.addView(sheetButton("Open the download page instead", false) {
-                            dlg.dismiss(); startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.url)))
-                        }, LinearLayout.LayoutParams(match, wrap))
-                        box.addView(sheetButton("Close", false) { dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
-                    }
-                }
-            }
-        }.start()
-    }
-
-    private fun confirmCancel() {
-        sheet { box, dlg ->
-            box.addView(label("Stop the download?", 17f, cText, T.semibold))
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(18f), 0, 0) }
-            row.addView(sheetButton("Keep going", false) { dlg.dismiss() }, LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dpi(10f) })
-            row.addView(sheetButton("Stop", true) { Updater.cancelDownload(); dlg.dismiss() }, LinearLayout.LayoutParams(0, wrap, 1f))
-            box.addView(row)
-        }
-    }
-
-    private fun canInstall() = Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()
-
-    /** Android has to allow installs from this app once. Explain, open the right setting, carry on when they're back. */
-    private fun installOrAsk(apk: java.io.File) {
-        if (canInstall()) { launchInstall(apk); return }
-        pendingInstall = apk
-        sheet { box, dlg ->
-            box.addView(label("One permission", 17f, cText, T.semibold))
-            box.addView(label("Android requires permission to install updates downloaded directly from Crooked Light. Enable this permission to continue.",
-                13f, cMuted).apply { setPadding(0, dpi(8f), 0, dpi(16f)) })
-            box.addView(sheetButton("Open settings", true) {
-                dlg.dismiss()
-                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-            }, LinearLayout.LayoutParams(match, wrap))
-            box.addView(sheetButton("Not now", false) { pendingInstall = null; dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
-        }
-    }
-
-    /** Hands the verified APK to Android's own installer; the user confirms there. Nothing installs silently. */
-    private fun launchInstall(apk: java.io.File) {
-        runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", apk)
-            startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }.onFailure {
-            Toast.makeText(this, "Couldn't open the installer: opening the download page instead.", Toast.LENGTH_LONG).show()
-            (Updater.status as? Updater.Status.Ready)?.let { st -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.r.url))) }
-        }
-    }
-
-    private fun onUpdateStatus(st: Updater.Status) {
-        val (text, action) = when (st) {
-            is Updater.Status.Checking -> "Checking for updates…" to "Checking…"
-            is Updater.Status.UpToDate -> "You're up to date." to "Check for updates"
-            is Updater.Status.Failed -> "Unable to check for updates. Try again later." to "Check for updates"
-            is Updater.Status.Available -> "Update available: v${st.r.versionName}" + (if (st.r.notes.isNotEmpty()) "\n" + st.r.notes.joinToString("\n") { "·  $it" } else "") to "Download update"
-            is Updater.Status.Downloading -> "Downloading update…" + (if (st.pct >= 0) " ${st.pct}%" else "") to "Stop download"
-            is Updater.Status.Ready -> "Update downloaded and checked: v${st.r.versionName}" to "Install update"
-            else -> "" to "Check for updates"
-        }
-        settingsStatus?.text = text; settingsAction?.text = action
     }
 
     private fun updateHud() {

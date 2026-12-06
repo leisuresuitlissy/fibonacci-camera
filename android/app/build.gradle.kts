@@ -20,12 +20,12 @@ android {
 
     buildFeatures { buildConfig = true }
 
-    // direct: sideloaded beta builds with the in-app updater (the APK behind the QR code).
-    // play:   for Google Play, where Play handles updates: no updater, no install permission.
+    // direct: sideloaded beta builds (the APK behind the QR code).
+    // play:   for Google Play. Neither has an in-app updater: Play handles updates.
     flavorDimensions += "distribution"
     productFlavors {
-        create("direct") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "true") }
-        create("play") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "false") }
+        create("direct") { dimension = "distribution" }
+        create("play") { dimension = "distribution" }
     }
 
     // One fixed key, committed on purpose: every build is signed the same way, so a new APK
