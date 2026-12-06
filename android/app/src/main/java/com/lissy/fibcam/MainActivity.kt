@@ -658,6 +658,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         val l = (w - fw) / 2; val t = (h - fh) / 2
         if (overlay.frame.left == l && overlay.frame.top == t && overlay.frame.width() == fw && overlay.frame.height() == fh) return
         overlay.frame.set(l, t, l + fw, t + fh)
+        if (Art.gl) { val o = IntArray(2); stage.getLocationOnScreen(o); android.util.Log.i("CLGL", "FRAME screen ${(o[0] + l).roundToInt()} ${(o[1] + t).roundToInt()} ${fw.roundToInt()} ${fh.roundToInt()}") }
         (hud.layoutParams as FrameLayout.LayoutParams).apply { width = fw.roundToInt(); height = fh.roundToInt(); leftMargin = l.roundToInt(); topMargin = t.roundToInt() }
         (ghost.layoutParams as FrameLayout.LayoutParams).apply { width = fw.roundToInt(); height = fh.roundToInt(); leftMargin = l.roundToInt(); topMargin = t.roundToInt() }
         hud.post { hud.requestLayout(); ghost.requestLayout() }
@@ -913,7 +914,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (m == art) return
         // Crooked Light GL (Lissy, 6 Dec): choosing a different Look, Original included, turns Focus on guide off
         // before the new Look renders, so no guide focus carries over. The guide itself stays as it is.
-        if (Art.gl) { tiltSlide?.cancel(); tiltSlide = null; follow = false }
+        if (Art.gl) { tiltSlide?.cancel(); tiltSlide = null; follow = false; android.util.Log.i("CLGL", "LOOK ${m.name} chosen: Focus on guide off") }
         // each look keeps its own settings; Original just pauses the look, nothing is forgotten
         art = m; artState = Art.loadState(prefs, m); artParam = 0
         placeTiltOnGuide()

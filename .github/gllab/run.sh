@@ -71,13 +71,15 @@ guideState() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb s
 adb shell am force-stop $PKG
 adb shell am start -W -n $ACT -e fibShot "look:TILT_SHIFT:6:-:follow:THIRDS:0:3" > /dev/null; sleep 10
 echo "start (Tilt shift, Depth tab, on): $(guideState)" > "$OUT/live/focus-on-guide-switch.txt"
-tapText "Tilt shift"; sleep 2; tapText "DEPTH"; sleep 2
+adb logcat -c
+tapText "Tilt shift look"; sleep 2; tapText "DEPTH"; sleep 2
 echo "same Look tapped again: $(guideState)" >> "$OUT/live/focus-on-guide-switch.txt"
-tapText "Plastic"; sleep 3; tapText "DEPTH"; sleep 2
+tapText "Plastic look"; sleep 3; tapText "DEPTH"; sleep 2
 echo "after choosing Plastic: $(guideState)" >> "$OUT/live/focus-on-guide-switch.txt"
 adb exec-out screencap -p > "$OUT/live/focus-on-guide-after-look-change.png"
-tapText "Tilt shift"; sleep 3; tapText "DEPTH"; sleep 2
+tapText "Tilt shift look"; sleep 3; tapText "DEPTH"; sleep 2
 echo "back on Tilt shift: $(guideState)" >> "$OUT/live/focus-on-guide-switch.txt"
+adb logcat -d -s CLGL:I | grep "LOOK .* chosen" | sed 's/^.*LOOK/app log: LOOK/' >> "$OUT/live/focus-on-guide-switch.txt"
 cat "$OUT/live/focus-on-guide-switch.txt" >> "$OUT/summary.txt"
 adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/live/log.txt" || true
 
@@ -87,7 +89,13 @@ take() {   # name, fibShot spec, optional "x y" to tap first (moves the band / s
   adb shell am force-stop $PKG; adb logcat -c
   adb shell am start -W -n $ACT -e fibShot "$spec" > /dev/null
   sleep 12
-  if [ -n "$tap" ]; then adb shell input tap $tap; sleep 3; fi
+  if [ -n "$tap" ]; then   # "fx fy": a point in the viewfinder frame, as fractions of its width and height
+    set -- $(adb logcat -d -s CLGL:I | grep "FRAME screen" | tail -1 | sed 's/.*FRAME screen //')
+    if [ $# -ge 4 ]; then
+      local fx=${tap% *} fy=${tap#* }
+      adb shell input tap $(python3 -c "print(int($1 + $3 * $fx), int($2 + $4 * $fy))"); sleep 3
+    fi
+  fi
   adb exec-out screencap -p > "$OUT/shots/$name-viewfinder.png"
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   b=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'content-desc="Take photo"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
@@ -100,8 +108,8 @@ adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
 take tilt-focus-on-guide-on "look:TILT_SHIFT:3:-:follow:THIRDS:0:3"
 take tilt-focus-on-guide-on-triangle "look:TILT_SHIFT:1:-:follow:TRIANGLES:0:1"
 # Focus on guide off: Angle 75% (22.5 degrees), then a tap low and right moves the band off-centre
-take tilt-angled-offcentre-guide-off "look:TILT_SHIFT:3:-:-:THIRDS:0:0:set75" "700 1150"
-take plastic-depth-tap "look:HOLGA:5:1:-:THIRDS:0:0" "760 700"
+take tilt-angled-offcentre-guide-off "look:TILT_SHIFT:3:-:-:THIRDS:0:0:set75" "0.62 0.74"
+take plastic-depth-tap "look:HOLGA:5:1:-:THIRDS:0:0" "0.75 0.3"
 take plastic-default "look:HOLGA:0"
 take kino-default "look:KINO:0"
 adb pull "/sdcard/Pictures/Crooked Light GL/." "$OUT/saved/" > /dev/null 2>&1 || true
