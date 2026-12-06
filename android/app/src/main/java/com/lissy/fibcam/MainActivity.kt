@@ -415,9 +415,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         layoutParams = lp(dpi(size), dpi(size))
     }
 
-    /** Header button states, as Follow guide: Carbon with a 1dp Ivory ring; active turns the ring and icon Amber. */
+    /** Header button states, as Follow guide: Carbon with a 1dp Ivory ring at 38%; active turns the ring and icon Amber. */
     private fun setActive(v: View, icon: ImageView?, on: Boolean) {
-        (v.background as GradientDrawable).setStroke(dpi(1f).coerceAtLeast(1), if (on) T.AMBER else T.IVORY)
+        (v.background as GradientDrawable).setStroke(dpi(1f).coerceAtLeast(1), if (on) T.AMBER else T.alpha(T.IVORY, 0.38f))
         icon?.setColorFilter(if (on) T.AMBER else T.IVORY)
     }
 
