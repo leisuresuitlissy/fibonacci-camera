@@ -293,6 +293,8 @@ static float4 fx_HOLGA(texture2d<float> T, constant U& uu, float2 p) {
     // so Vignette 0 really means none).
     c *= 1.0 - 0.5 * a * min(1.0, vgn / 0.3) * pow(smoothstep(0.45, 1.3, edge), 1.4);
     c += fineGrain(p, luma(c)) * 0.05 * a;
+    // The leak is light on the film: worked out here, added last (after Intensity and the Vignette), below.
+    float3 leak = float3(0.0);
     if (lks > 0.5 && p3 > 0.001) {
         float side = floor(hash(float2(seed, 3.0)) * 4.0);
         float2 q = side < 1.0 ? sq : (side < 2.0 ? float2(sq.y, 1.0 - sq.x) : (side < 3.0 ? float2(1.0 - sq.x, 1.0 - sq.y) : float2(1.0 - sq.y, sq.x)));
@@ -306,12 +308,14 @@ static float4 fx_HOLGA(texture2d<float> T, constant U& uu, float2 p) {
         float corner = exp(-pow(length(1.0 - q) * 2.6, 2.0)) * step(0.5, hash(float2(seed, 11.0)));
         float pick = fract(seed * 0.618);
         float3 lc = leakColour(lks, along, d, pick) * body + leakColour(lks, 1.0 - along, 0.9, pick) * corner * 0.6;
-        c = screen(c, lc * p3 * (0.55 + 0.45 * a));
+        leak = lc * p3 * (0.55 + 0.45 * a);
     }
     // Holga saves a square. Outside it the viewfinder keeps the picture, a little dimmer, rather than going
     // black, so the controls over the top and bottom of the viewfinder still sit on the picture.
     float3 fx = clamp(c, 0.0, 1.0) * mix(0.72, 1.0, inside);
-    return float4(vignette(p, float4(mix(o.rgb, fx, a), o.a)));
+    float4 res4 = vignette(p, float4(mix(o.rgb, fx, a), o.a));
+    // the leak fades in with Intensity the way the Vignette does, and isn't darkened by it
+    return float4(float4(screen(res4.rgb, leak * min(1.0, amt * 2.0)), res4.a));
 }
 
 fragment float4 art_HOLGA(VOut in [[stage_in]], texture2d<float> T [[texture(0)]], constant U& uu [[buffer(0)]]) {

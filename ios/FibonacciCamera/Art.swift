@@ -17,7 +17,7 @@ enum ArtMode: String, CaseIterable {
         switch self {
         case .OFF: return []
         case .TILT_SHIFT: return [("Intensity", 0.5), ("Focus", 0.55), ("Width", 0.22), ("Angle", 0.5), ("Feather", 0.5)]
-        case .HOLGA: return [("Intensity", 0.5), ("Vignette", 0.55), ("Softness", 0.4), ("Leaks", 0.45), ("Depth", 0.3)]
+        case .HOLGA: return [("Intensity", 0.5), ("Vignette", 0.55), ("Softness", 0.4), ("Leaks", 0.80), ("Depth", 0.3)]
         case .PINHOLE: return [("Intensity", 0.5), ("Softness", 0.4), ("Vignette", 0.5), ("", 0), ("Depth", 0)]
         case .GRAINY_FILM: return [("Intensity", 0.5), ("Grain", 0.5), ("Contrast", 0.55), ("", 0), ("Depth", 0.35)]
         case .CROSS_PROCESS: return [("Intensity", 0.5), ("Colour", 0.5), ("Contrast", 0.5), ("", 0), ("Depth", 0.35)]
