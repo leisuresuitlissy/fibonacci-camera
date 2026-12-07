@@ -167,6 +167,9 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         v.layoutParams = LayoutParams(w, h).apply { leftMargin = dpi(x); topMargin = dpi(y) }
     }
 
+    /** This Look has a Depth tab with the Focus on guide row, whichever tab is open. */
+    private fun guideLook(): Boolean = guide != null && mode.follows && empty.visibility != VISIBLE
+
     /** Natural height in dp for the current control. */
     private fun natural(): Float {
         if (empty.visibility == VISIBLE) return 72f
@@ -182,7 +185,10 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         guideLine.visibility = if (showGuide) VISIBLE else GONE
         guideRow.visibility = if (showGuide) VISIBLE else GONE
         if (empty.visibility == VISIBLE) { lp(empty, 0f, 0f, w, dpi(72f)); requestLayout(); return }
-        val compact = dp(natural()) > available
+        // Crooked Light GL: every tab of a Look sits where its Depth tab does (the Depth tab's Focus on guide row
+        // can switch on compact spacing, which nudged the panel up only on that tab)
+        val depthTab = 4f + 32f + 6f + 18f + 12f + GUIDE_ROW - 8f   // natural() on the Depth tab
+        val compact = if (BuildConfig.GL_LOOKS && guideLook()) dp(depthTab) > available else dp(natural()) > available
         val top = if (compact) 0f else 4f
         val gap = if (compact) 4f else 6f
         lp(names, 0f, top, dpi(wd - 121f), dpi(32f))
