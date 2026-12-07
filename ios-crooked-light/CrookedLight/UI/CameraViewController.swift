@@ -338,7 +338,6 @@ final class CameraViewController: UIViewController, OverlayListener {
         flipBtn.frame = CGRect(x: cx + 84 - 22, y: 26, width: 44, height: 44)
         settingsBtn.frame = CGRect(x: w - 60, y: 26, width: 44, height: 44)
         settingsVC?.view.frame = view.bounds
-        view.bringSubviewToFront(shutterRow)   // the contextual area reaches 12pt into the shutter row; the row stays on top
         if layer == "ART", let t = lookTiles[art] { lookScroller.reveal(t, animated: false) }
         if layer == "COMPOSE", let t = composeTiles[guide] { composeScroller.reveal(t, animated: false) }
     }

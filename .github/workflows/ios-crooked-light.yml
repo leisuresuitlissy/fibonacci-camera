@@ -83,6 +83,12 @@ jobs:
           done < lab/screens.txt
           # milestone slice: Tilt Shift, take a photo, reopen it from the thumbnail
           xcrun simctl terminate "$UDID" $BUNDLE || true
+          xcrun simctl privacy "$UDID" grant photos $BUNDLE && echo "granted photos again"
+          TCC=~/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db
+          sqlite3 "$TCC" "select service, client, auth_value, auth_reason from access where client like '%crookedlight%';" || true
+          # if the grant didn't land as full access (auth_value 2), write it the way Settings would
+          sqlite3 "$TCC" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('kTCCServicePhotos', '$BUNDLE', 0, 2, 2, 1, 0);" || true
+          sqlite3 "$TCC" "select service, client, auth_value from access where client like '%crookedlight%';" || true
           xcrun simctl launch "$UDID" $BUNDLE -clShot "look:TILT_SHIFT:0;capture;viewer" > /dev/null
           sleep 6; xcrun simctl io "$UDID" screenshot ../out/ios/screens/10-before-capture.png
           sleep 8; xcrun simctl io "$UDID" screenshot ../out/ios/screens/11-viewer-after-capture.png
