@@ -42,8 +42,9 @@ shot 01-camera-prompt
 tapOn 'resource-id="[^"]*permission_deny[^"]*"' || tapOn 'text="Don.t allow"' || tapOn 'text="Deny"'
 sleep 3; shot 02-camera-refused
 check "camera refused: explains and stays open" "dump | grep -q 'needs the camera' && alive"
+adb shell input keyevent KEYCODE_HOME; sleep 2               # away to Settings, as a person would
 adb shell pm grant $PKG android.permission.CAMERA
-adb shell am start -W -n $ACT > /dev/null; sleep 6          # back to the app (onResume) with the permission
+adb shell am start -W -n $ACT > /dev/null; sleep 10         # back to the app (onResume) with the permission
 shot 03-camera-allowed
 check "camera allowed in Settings: viewfinder starts" "! dump | grep -q 'needs the camera'"
 adb logcat -d -s AndroidRuntime:E > "$R/crash-camera.txt" 2>/dev/null || true
@@ -53,6 +54,7 @@ adb shell am force-stop $PKG
 adb shell am start -W -n $ACT -e fibShot settings > /dev/null; sleep 5
 tapOn 'content-desc="Save original copy"'; sleep 1
 shot 04-settings-save-original-off
+adb shell input swipe 540 1900 540 500 400; sleep 2           # Privacy policy sits below the fold
 check "Settings shows Privacy policy" "dump | grep -q 'text=\"Privacy policy\"'"
 tapOn 'text="Privacy policy"'; sleep 4; shot 05-privacy-policy
 top > "$R/privacy-top.txt"
