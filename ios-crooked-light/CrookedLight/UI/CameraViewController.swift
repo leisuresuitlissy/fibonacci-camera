@@ -326,7 +326,7 @@ final class CameraViewController: UIViewController, OverlayListener {
         let ctxH = max(0, rowTop + 12 - ctxTop)
         ctxArea.frame = CGRect(x: 16, y: ctxTop, width: w - 32, height: ctxH)
         lookControls.available = ctxH
-        lookControls.frame = CGRect(x: 0, y: 0, width: w - 32, height: max(ctxH, LookControlsView.depthTab))
+        lookControls.frame = CGRect(x: 0, y: 0, width: w - 32, height: ctxH)
         layoutComposeSub()
         evBar.frame = CGRect(x: 16, y: vfBottom - 41, width: w - 32, height: 31)
         layoutEvBar()
@@ -338,6 +338,7 @@ final class CameraViewController: UIViewController, OverlayListener {
         flipBtn.frame = CGRect(x: cx + 84 - 22, y: 26, width: 44, height: 44)
         settingsBtn.frame = CGRect(x: w - 60, y: 26, width: 44, height: 44)
         settingsVC?.view.frame = view.bounds
+        view.bringSubviewToFront(shutterRow)   // the contextual area reaches 12pt into the shutter row; the row stays on top
         if layer == "ART", let t = lookTiles[art] { lookScroller.reveal(t, animated: false) }
         if layer == "COMPOSE", let t = composeTiles[guide] { composeScroller.reveal(t, animated: false) }
     }
