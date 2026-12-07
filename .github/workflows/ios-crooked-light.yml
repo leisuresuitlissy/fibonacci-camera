@@ -1,0 +1,174 @@
+name: Crooked Light iOS
+# Branch ios-crooked-light only. The iPhone port of Android Crooked Light 0.2.80 build 1016 (ios-crooked-light/):
+# checks the generated shaders, builds for device (unsigned) and Simulator, runs scripted screens in the Simulator,
+# renders the lab spec on iOS and through the real 1016 APK on an Android emulator, and publishes the comparison to
+# its own prerelease tag (ios-check). Never touches main, android-latest, android-ui-check, gl-prototype or ios-latest.
+on:
+  push:
+    branches: ['ios-crooked-light']
+    paths: ['ios-crooked-light/**', '.github/workflows/ios-crooked-light.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  APK_SHA256: fefd8d5f1495d00677cdc93240eb8c61e4029c448973bfa5348a654410d33bf1
+  BUNDLE: com.leisuresuitlissy.crookedlight
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shaders match the Android 1016 source
+        run: python3 ios-crooked-light/tools/gen_shaders.py --check android/app/src/main/java/com/lissy/fibcam ios-crooked-light/CrookedLight/Render/LookShaders.metal
+      - name: Generate the Xcode project
+        working-directory: ios-crooked-light
+        run: |
+          brew install xcodegen
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
+          xcodegen generate
+          xcodebuild -version
+      - name: Build for iPhone (unsigned)
+        working-directory: ios-crooked-light
+        run: |
+          set -o pipefail
+          xcodebuild -project CrookedLight.xcodeproj -scheme CrookedLight -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ../build-device.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" | head -300
+      - name: Build for the Simulator
+        if: always()
+        working-directory: ios-crooked-light
+        run: |
+          set -o pipefail
+          xcodebuild -project CrookedLight.xcodeproj -scheme CrookedLight -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ../build-sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -300
+      - name: Run in the Simulator (screens, capture, viewer, lab renders)
+        id: sim
+        working-directory: ios-crooked-light
+        run: |
+          set -u
+          APP=build-sim/Build/Products/Debug-iphonesimulator/CrookedLight.app
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']; c=[(k,x) for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]
+          pro=[x for k,x in c if x['name']=='iPhone 16 Pro'] or [x for k,x in c if 'Pro' in x['name'] and 'Max' not in x['name']] or [x for k,x in c]
+          print(pro[-1]['udid'])")
+          xcrun simctl list devices | grep "$UDID" | tee ../sim-device.txt
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark || true
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant photos $BUNDLE || true
+          xcrun simctl privacy "$UDID" grant camera $BUNDLE || true
+          mkdir -p ../out/ios/screens ../out/ios/lab
+          # lab: same spec and picture as Android
+          xcrun simctl launch "$UDID" $BUNDLE -clShot "compose:THIRDS"; sleep 4; xcrun simctl terminate "$UDID" $BUNDLE || true
+          DATA=$(xcrun simctl get_app_container "$UDID" $BUNDLE data)
+          mkdir -p "$DATA/Documents/lab"; cp lab/street.png "$DATA/Documents/lab/"; grep -v '^#' lab/spec.txt | grep . > "$DATA/Documents/lab/spec.txt"
+          rm -rf "$DATA/Documents/lab/out" "$DATA/Documents/lab/done"
+          xcrun simctl launch --console-pty "$UDID" $BUNDLE -clLab YES > ../out/ios/lab-console.txt 2>&1 &
+          for i in $(seq 1 120); do [ -f "$DATA/Documents/lab/done" ] && break; sleep 3; done
+          cp "$DATA/Documents/lab/out/"* ../out/ios/lab/ 2>/dev/null || true
+          ls ../out/ios/lab | head -80
+          xcrun simctl terminate "$UDID" $BUNDLE || true
+          # screens (same names and states as the Android run)
+          while IFS='|' read -r name spec; do
+            [ -z "$name" ] && continue
+            xcrun simctl terminate "$UDID" $BUNDLE 2>/dev/null || true
+            xcrun simctl launch "$UDID" $BUNDLE -clShot "$spec" > /dev/null
+            sleep 7
+            xcrun simctl io "$UDID" screenshot "../out/ios/screens/$name.png"
+          done < lab/screens.txt
+          # milestone slice: Tilt Shift, take a photo, reopen it from the thumbnail
+          xcrun simctl terminate "$UDID" $BUNDLE || true
+          xcrun simctl launch "$UDID" $BUNDLE -clShot "look:TILT_SHIFT:0;capture;viewer" > /dev/null
+          sleep 6; xcrun simctl io "$UDID" screenshot ../out/ios/screens/10-before-capture.png
+          sleep 8; xcrun simctl io "$UDID" screenshot ../out/ios/screens/11-viewer-after-capture.png
+          # relaunch: the saved shot is still the thumbnail and reopens
+          xcrun simctl terminate "$UDID" $BUNDLE || true
+          xcrun simctl launch "$UDID" $BUNDLE -clShot "compose:THIRDS;viewer" > /dev/null
+          sleep 3; xcrun simctl io "$UDID" screenshot ../out/ios/screens/12-relaunch-camera.png
+          sleep 4; xcrun simctl io "$UDID" screenshot ../out/ios/screens/13-relaunch-viewer.png
+          xcrun simctl terminate "$UDID" $BUNDLE || true
+          xcrun simctl launch "$UDID" $BUNDLE -clShot "compose:THIRDS;settings" > /dev/null
+          sleep 6; xcrun simctl io "$UDID" screenshot ../out/ios/screens/14-settings.png
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "CrookedLight"' > ../out/ios/console.txt 2>/dev/null || true
+          grep -iE "error|fault|crash|metal" ../out/ios/console.txt | tail -80 > ../out/ios/console-errors.txt || true
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i crooked > ../out/ios/crashes.txt || true
+      - name: Package (unsigned app + project)
+        if: always()
+        run: |
+          cp build-device.log build-sim.log sim-device.txt out/ios/ 2>/dev/null || true
+          if [ -d ios-crooked-light/build/Build/Products/Release-iphoneos/CrookedLight.app ]; then
+            mkdir -p Payload && cp -R ios-crooked-light/build/Build/Products/Release-iphoneos/CrookedLight.app Payload/ && zip -qry out/crooked-light-unsigned.ipa Payload
+          fi
+          rm -rf ios-crooked-light/build ios-crooked-light/build-sim
+          (cd out && zip -qr ../ios-out.zip .)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ios-out, path: ios-out.zip }
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: The real Android 1016 APK (checked by sha256)
+        run: |
+          curl -fsSL --max-time 180 -o gl.apk "https://github.com/${{ github.repository }}/releases/download/gl-prototype/crooked-light-gl-prototype.apk"
+          echo "$APK_SHA256  gl.apk" | shasum -a 256 -c - || { echo "gl-prototype no longer holds build 1016"; exit 1; }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run 1016 (lab + camera screens)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          ram-size: 4096M
+          heap-size: 576M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: bash ios-crooked-light/tools/android_side.sh gl.apk ios-crooked-light/lab out/android
+      - run: cd out && zip -qr ../android-out.zip .
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: android-out, path: android-out.zip }
+
+  compare:
+    needs: [ios, android]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dl, merge-multiple: true }
+      - name: Side by side
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          mkdir -p out
+          for z in dl/*.zip; do unzip -qo "$z" -d out; done
+          ls -R out | head -100
+          if [ -d out/android/lab ] && [ -d out/ios/lab ]; then python3 ios-crooked-light/tools/compare.py out/android/lab out/ios/lab out/compare | tee out/compare-summary.txt; fi
+          if [ -d out/ios/screens ]; then python3 ios-crooked-light/tools/screens.py out/android/screens out/ios/screens out/screens-side-by-side; fi
+          (cd out && zip -qr ../crooked-light-ios-check.zip . -x "*.ipa")
+          cp out/crooked-light-unsigned.ipa . 2>/dev/null || true
+          ls -la
+      - uses: ncipollo/release-action@v1
+        with:
+          tag: ios-check
+          commit: ${{ github.sha }}
+          name: Crooked Light iOS check (latest, not a release)
+          body: Run ${{ github.run_number }} of ${{ github.sha }}. iOS build logs, Simulator screens, and Android 1016 vs iOS renders of the same picture.
+          artifacts: "crooked-light-ios-check.zip,crooked-light-unsigned.ipa"
+          allowUpdates: true
+          replacesArtifacts: true
+          removeArtifacts: true
+          prerelease: true
+          makeLatest: false

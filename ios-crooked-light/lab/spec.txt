@@ -1,0 +1,25 @@
+# Same picture, same settings through Android 1016 and iOS. name|image|MODE|slot=pct,... (slot 5 raw; Depth 0 unless set, except Tilt Shift)
+OFF__street|street.png|OFF|
+TILT_SHIFT__street__default|street.png|TILT_SHIFT|
+TILT_SHIFT__street__band_low|street.png|TILT_SHIFT|1=68
+TILT_SHIFT__street__band_high|street.png|TILT_SHIFT|1=35
+TILT_SHIFT__street__narrow|street.png|TILT_SHIFT|2=10
+TILT_SHIFT__street__wide|street.png|TILT_SHIFT|2=70
+TILT_SHIFT__street__angled|street.png|TILT_SHIFT|3=70
+TILT_SHIFT__street__depth_max|street.png|TILT_SHIFT|7=100
+TILT_SHIFT__street__depth_min|street.png|TILT_SHIFT|7=0
+TILT_SHIFT__street__hard_edge|street.png|TILT_SHIFT|4=0
+TILT_SHIFT__street__intensity_max|street.png|TILT_SHIFT|0=100
+HOLGA__street|street.png|HOLGA|
+PINHOLE__street|street.png|PINHOLE|
+GRAINY_FILM__street|street.png|GRAINY_FILM|
+CROSS_PROCESS__street|street.png|CROSS_PROCESS|
+DREAM_LENS__street|street.png|DREAM_LENS|
+INFRARED__street|street.png|INFRARED|
+CYANOTYPE__street|street.png|CYANOTYPE|
+BLEACH_BYPASS__street|street.png|BLEACH_BYPASS|
+KINO__street|street.png|KINO|
+EXPIRED__street|street.png|EXPIRED|
+REDSCALE__street|street.png|REDSCALE|
+SOLARISED__street|street.png|SOLARISED|
+INSTANT__street|street.png|INSTANT|

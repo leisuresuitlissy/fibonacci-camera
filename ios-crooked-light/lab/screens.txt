@@ -1,0 +1,7 @@
+01-compose-thirds|compose:THIRDS
+02-tilt-intensity|look:TILT_SHIFT:0
+03-tilt-depth|look:TILT_SHIFT:6
+04-tilt-vignette|look:TILT_SHIFT:5
+05-tilt-focus|look:TILT_SHIFT:1
+06-plastic|look:HOLGA:0
+07-kino|look:KINO:0

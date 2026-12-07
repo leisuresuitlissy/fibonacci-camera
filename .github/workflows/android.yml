@@ -13,7 +13,7 @@ name: Android APK
 on:
   push:
     # the OpenGL prototype branch has its own workflow (gl-lab.yml) and must never touch android-ui-check
-    branches-ignore: ['gl-looks-prototype']
+    branches-ignore: ['gl-looks-prototype', 'ios-crooked-light']
     paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/android-shots.sh']
   workflow_dispatch:
 

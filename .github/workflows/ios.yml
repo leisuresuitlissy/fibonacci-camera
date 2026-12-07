@@ -3,7 +3,7 @@ name: iOS project
 on:
   push:
     # the Crooked Light GL branch has its own workflow (gl-lab.yml) and must never publish here
-    branches-ignore: ['gl-looks-prototype']
+    branches-ignore: ['gl-looks-prototype', 'ios-crooked-light']
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 

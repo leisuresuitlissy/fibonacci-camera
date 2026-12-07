@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""
+Generates CrookedLight/Render/LookShaders.metal from the Android 1016 sources, so the iPhone app runs the very same
+Look code as Crooked Light GL (build 1016):
+
+  - ArtShaders.kt   COMMON helpers, every Look body, TILT_GRADE (the AGSL the GL app ports at runtime)
+  - GlslPort.kt     TILT_COMPOSE (GL's linear miniature blend) and GAUSS (the separable blur on mip levels)
+  - GlLooks.kt      miniatureGrade's string swaps (GL's punchier Tilt grade)
+
+Same idea as GlslPort on Android: the AGSL/GLSL text is kept as written and only spelled for Metal. Metal
+functions can't read globals, so every helper and Look body becomes a member function of a `Ctx` struct whose
+fields are the uniforms; the code inside the functions is untouched.
+
+Usage: gen_shaders.py <android/app/src/main/java/com/lissy/fibcam> <out.metal>
+       gen_shaders.py --check <dir> <out.metal>   (fails if the committed file differs)
+"""
+import re
+import sys
+
+args = sys.argv[1:]
+check = False
+if args and args[0] == "--check":
+    check = True
+    args = args[1:]
+src_dir, out_path = args
+
+art = open(f"{src_dir}/ArtShaders.kt", encoding="utf-8").read()
+port = open(f"{src_dir}/gl/GlslPort.kt", encoding="utf-8").read()
+looks = open(f"{src_dir}/gl/GlLooks.kt", encoding="utf-8").read()
+
+
+def raw(text, start):
+    """The first raw string (triple quotes) after `start`."""
+    i = text.index(start)
+    a = text.index('"""', i) + 3
+    b = text.index('"""', a)
+    return text[a:b]
+
+
+COMMON = raw(art, "const val COMMON")
+BODIES = re.findall(r'ArtMode\.(\w+) to """(.*?)"""', art, re.S)
+TILT_GRADE = raw(art, "val TILT_GRADE")
+TILT_COMPOSE = raw(port, "val TILT_COMPOSE")
+GAUSS = raw(port, "const val GAUSS")
+
+# GlLooks.miniatureGrade: the exact (before, after) pairs, applied to TILT_GRADE's COMMON helper as GL does.
+swaps = re.findall(r'"(c = clamp\(c \+ \(c - local\)[^"]*)" to "([^"]*)"|"(return satur\(scurve[^"]*)" to "([^"]*)"', looks)
+pairs = []
+for a, b, c, d in swaps:
+    pairs.append((a, b) if a else (c, d))
+assert len(pairs) == 2, pairs
+
+WORDS = [("half4", "float4"), ("half3", "float3"), ("half2", "float2"), ("half", "float"),
+         ("vec4", "float4"), ("vec3", "float3"), ("vec2", "float2"),
+         ("ivec4", "int4"), ("ivec3", "int3"), ("ivec2", "int2"), ("mat2", "float2x2"), ("mat3", "float3x3")]
+
+
+def spell(s):
+    for a, b in WORDS:
+        s = re.sub(r"\b%s\b" % a, b, s)
+    return s
+
+
+def strip_uniforms(s):
+    return "\n".join(l for l in s.splitlines() if not l.strip().startswith("uniform "))
+
+
+def body_main(s):
+    s = strip_uniforms(s)
+    s = re.sub(r"\bhalf4\s+main\s*\(\s*float2\s+p\s*\)", "float4 lookMain(float2 p)", s)
+    assert "lookMain" in s
+    return spell(s)
+
+
+def indent(s):
+    return "\n".join(("    " + l) if l.strip() else "" for l in s.splitlines())
+
+
+common = strip_uniforms(COMMON).replace("float4(content.eval(p))", "content_eval(p)")
+common = spell(common.replace("content.eval(", "content_eval("))
+assert "content.eval" not in common
+for a, b in pairs:
+    assert a in common, a
+common_mini = common
+for a, b in pairs:
+    common_mini = common_mini.replace(a, b)
+
+# TILT_COMPOSE is GLSL with its own main(): lift its helpers and main body into members.
+tc = TILT_COMPOSE
+tc = tc[tc.index("uniform sampler2D b0"):]
+tc = strip_uniforms(tc).replace("out vec4 fragColor;", "")
+tc = tc.replace("textureLod(content_tex, q / content_size, 0.0)", "content_eval(q)")
+tc = re.sub(r"texture\((b\d), uv\)", r"\1.sample(smpL, uv, level(0))", tc)
+tc = tc.replace("void main() {", "float4 composeMain(float2 p0) {").replace("vec2 p = gl_FragCoord.xy;", "vec2 p = p0;")
+tc = tc.replace("fragColor = comp;", "return comp;")
+tc = spell(tc)
+assert "gl_" not in tc and "fragColor" not in tc, tc
+
+# GAUSS: one direction of the separable blur, read at a mip level. Kept line for line.
+g = GAUSS
+g = g[g.index("void main() {"):]
+g = g.replace("void main() {", "").rstrip().rstrip("}")
+g = g.replace("vec2 uv = gl_FragCoord.xy / outSize;", "float2 uv = p / outSize;")
+g = re.sub(r"textureLod\(src, ([^,]+(?:\([^)]*\))?[^,]*), lod\)", r"src.sample(smpL, \1, level(lod))", g)
+g = g.replace("fragColor = acc / w0;", "return acc / w0;")
+g = spell(g)
+assert "textureLod" not in g and "fragColor" not in g, g
+
+MOD = """
+    // GLSL / AGSL mod(): x - y * floor(x / y) (Metal's fmod truncates instead)
+    float mod(float x, float y) { return x - y * floor(x / y); }
+    float2 mod(float2 x, float y) { return x - y * floor(x / y); }
+    float3 mod(float3 x, float y) { return x - y * floor(x / y); }
+"""
+
+FIELDS = """
+    float2 org; float2 res; float2 content_size;
+    float amt; float p1; float p2; float p3; float p4; float vgn; float seed; float lks; float lyr;
+    float4 msk; float3 msz;
+    texture2d<float> content_tex;
+    float4 content_eval(float2 q) { return content_tex.sample(smpL, q / content_size, level(0)); }
+"""
+
+out = []
+out.append("""// GENERATED by ios-crooked-light/tools/gen_shaders.py from Crooked Light GL build 1016 (Android commit 5b4605b):
+// ArtShaders.kt (COMMON, every Look body, TILT_GRADE), GlslPort.kt (TILT_COMPOSE, GAUSS), GlLooks.kt (miniatureGrade).
+// Do not edit by hand: change the generator. CI checks that this file matches what the generator writes.
+#include <metal_stdlib>
+using namespace metal;
+
+// GL_LINEAR_MIPMAP_LINEAR, clamped at the edges (GlLooks.params)
+constexpr sampler smpL(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+
+struct VOut { float4 pos [[position]]; };
+
+vertex VOut vfull(uint vid [[vertex_id]]) {
+    float2 q = float2(float((vid << 1) & 2), float(vid & 2));
+    VOut o; o.pos = float4(q * 2.0 - 1.0, 0.0, 1.0); return o;
+}
+
+// The uniforms, as six float4s (no struct padding to keep in step with Swift):
+// U0 org.xy res.xy · U1 content_size.xy amt p1 · U2 p2 p3 p4 vgn · U3 seed lks lyr - · U4 msk · U5 msz.xyz -
+#define LOAD_CTX(C, U, T) C.org = U[0].xy; C.res = U[0].zw; C.content_size = U[1].xy; C.amt = U[1].z; C.p1 = U[1].w; \\
+    C.p2 = U[2].x; C.p3 = U[2].y; C.p4 = U[2].z; C.vgn = U[2].w; C.seed = U[3].x; C.lks = U[3].y; C.lyr = U[3].z; \\
+    C.msk = U[4]; C.msz = U[5].xyz; C.content_tex = T;
+""")
+
+def ctx(name, helpers, main, extra_fields=""):
+    return f"struct {name} {{{FIELDS}{extra_fields}{MOD}\n{indent(helpers)}\n{indent(main)}\n}};\n"
+
+modes = []
+for mode, body in BODIES:
+    modes.append(mode)
+    out.append(f"// ---- {mode}")
+    out.append(ctx(f"Ctx_{mode}", common, body_main(body)))
+    out.append(f"""fragment float4 look_{mode}(VOut in [[stage_in]], texture2d<float> content [[texture(0)]], constant float4* U [[buffer(0)]]) {{
+    Ctx_{mode} c; LOAD_CTX(c, U, content)
+    return c.lookMain(in.pos.xy);
+}}
+""")
+
+out.append("// ---- Tilt Shift, GL: the grade with GlLooks.miniatureGrade's swaps")
+out.append(ctx("Ctx_TILT_GRADE_GL", common_mini, body_main(TILT_GRADE)))
+out.append("""fragment float4 tilt_grade_gl(VOut in [[stage_in]], texture2d<float> content [[texture(0)]], constant float4* U [[buffer(0)]]) {
+    Ctx_TILT_GRADE_GL c; LOAD_CTX(c, U, content)
+    return c.lookMain(in.pos.xy);
+}
+""")
+out.append("// ---- Tilt Shift, GL: TILT_COMPOSE (the sharp picture and five blur levels, linear miniature ramp)")
+out.append(ctx("Ctx_TILT_COMPOSE", common, tc, "    texture2d<float> b0; texture2d<float> b1; texture2d<float> b2; texture2d<float> b3; texture2d<float> b4;\n"))
+out.append("""fragment float4 tilt_compose(VOut in [[stage_in]], texture2d<float> content [[texture(0)]],
+        texture2d<float> b0 [[texture(1)]], texture2d<float> b1 [[texture(2)]], texture2d<float> b2 [[texture(3)]],
+        texture2d<float> b3 [[texture(4)]], texture2d<float> b4 [[texture(5)]], constant float4* U [[buffer(0)]]) {
+    Ctx_TILT_COMPOSE c; LOAD_CTX(c, U, content)
+    c.b0 = b0; c.b1 = b1; c.b2 = b2; c.b3 = b3; c.b4 = b4;
+    return c.composeMain(in.pos.xy);
+}
+
+// ---- GlslPort.GAUSS: one direction of a separable Gaussian, reading src at mip level lod
+// G0 = dir.xy outSize.xy · G1 = lod sigma taps -
+fragment float4 gauss(VOut in [[stage_in]], texture2d<float> src [[texture(0)]], constant float4* G [[buffer(0)]]) {
+    float2 p = in.pos.xy;
+    float2 dir = G[0].xy; float2 outSize = G[0].zw; float lod = G[1].x; float sigma = G[1].y; int taps = int(G[1].z);
+""" + indent(g) + """
+}
+""")
+out.append("// modes: " + " ".join(modes) + "\n")
+text = "\n".join(out)
+
+if check:
+    cur = open(out_path, encoding="utf-8").read()
+    if cur != text:
+        sys.exit(f"{out_path} is out of date: run tools/gen_shaders.py")
+    print("shaders up to date")
+else:
+    open(out_path, "w", encoding="utf-8").write(text)
+    print(f"wrote {out_path}: {len(modes)} Look bodies + Tilt grade/compose + gauss")

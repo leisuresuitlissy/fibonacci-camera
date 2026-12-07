@@ -1,0 +1,54 @@
+# Crooked Light for iPhone: a port of Android Crooked Light 0.2.80 build 1016 (gl-looks-prototype @ 5b4605b).
+# Generate the Xcode project with `xcodegen generate` in this folder.
+name: CrookedLight
+options:
+  bundleIdPrefix: com.leisuresuitlissy
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+targets:
+  CrookedLight:
+    type: application
+    platform: iOS
+    sources:
+      - path: CrookedLight
+        excludes:
+          - "**/.DS_Store"
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leisuresuitlissy.crookedlight
+        PRODUCT_NAME: CrookedLight
+        MARKETING_VERSION: "0.2.80"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # shaders must keep GL's exact float behaviour (no reassociation, no fast pow/exp)
+        MTL_FAST_MATH: NO
+        MTL_LANGUAGE_REVISION: Metal24
+        # the Look and guide art goes in as the Android PNGs, untouched
+        COMPRESS_PNG_FILES: NO
+        STRIP_PNG_TEXT: NO
+    info:
+      path: CrookedLight/Info.plist
+      properties:
+        CFBundleDisplayName: Crooked Light
+        CFBundleName: Crooked Light
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: true
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf]
+        NSCameraUsageDescription: Crooked Light uses the camera to take photos. Pictures are processed on your iPhone and never uploaded.
+        NSPhotoLibraryUsageDescription: Crooked Light saves your photos to your library and shows the ones it took in its own gallery. Nothing is uploaded.
+        NSPhotoLibraryAddUsageDescription: Crooked Light saves the photos you take to your library.
