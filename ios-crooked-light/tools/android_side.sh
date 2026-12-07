@@ -33,6 +33,6 @@ shoot() {   # name, fibShot spec
   sleep 12
   adb exec-out screencap -p > "$OUT/screens/$1.png"
 }
-while IFS='|' read -r name spec; do [ -n "$name" ] && shoot "$name" "$spec"; done < "$LAB/screens.txt"
+while IFS='|' read -r name spec <&3; do [ -n "$name" ] && shoot "$name" "$spec" < /dev/null; done 3< "$LAB/screens.txt"
 adb exec-out screencap -p > /dev/null
 echo "android side finished"

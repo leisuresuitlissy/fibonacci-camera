@@ -60,8 +60,8 @@ jobs:
           xcrun simctl ui "$UDID" appearance dark || true
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl privacy "$UDID" grant photos $BUNDLE || true
-          xcrun simctl privacy "$UDID" grant camera $BUNDLE || true
+          # CI only: answer the Photos and camera prompts in advance (the app itself asks at the first save)
+          for svc in photos photos-add camera; do xcrun simctl privacy "$UDID" grant $svc $BUNDLE && echo "granted $svc" || echo "grant $svc failed"; done
           mkdir -p ../out/ios/screens ../out/ios/lab
           # lab: same spec and picture as Android
           xcrun simctl launch "$UDID" $BUNDLE -clShot "compose:THIRDS"; sleep 4; xcrun simctl terminate "$UDID" $BUNDLE || true

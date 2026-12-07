@@ -35,6 +35,8 @@ final class PhotoStore {
     private func persist() { if let d = try? JSONEncoder().encode(shots) { UserDefaults.standard.set(d, forKey: key) } }
 
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+    /// Reading the library before the first save would make iOS ask at launch: nothing is read until access is given.
+    var canRead: Bool { status == .authorized || status == .limited }
 
     func ensureAccess(_ done: @escaping (Bool) -> Void) {
         switch status {
@@ -80,6 +82,7 @@ final class PhotoStore {
 
     /// Shots whose pictures are still in the library, newest first (deleted elsewhere = gone from the list).
     func live() -> [Shot] {
+        guard canRead else { return [] }
         let ids = shots.flatMap { $0.deleteTargets }
         let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         var have = Set<String>()
@@ -95,7 +98,7 @@ final class PhotoStore {
         return out.sorted { $0.date > $1.date }
     }
 
-    func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
+    func asset(_ id: String) -> PHAsset? { guard canRead else { return nil }; return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
 
     func image(_ id: String, size: CGSize, done: @escaping (UIImage?) -> Void) {
         guard let a = asset(id) else { done(nil); return }
