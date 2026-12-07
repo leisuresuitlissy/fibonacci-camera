@@ -20,11 +20,11 @@ final class OverlayView: UIView, UIGestureRecognizerDelegate {
     var quadrant = 0
     var triFlip = false
     var align = 1
-    var hidden = false { didSet { setNeedsDisplay() } }
+    var guidesHidden = false { didSet { setNeedsDisplay() } }
     var selectedAnchor = -1 { didSet { setNeedsDisplay() } }
     var guideOpacity: CGFloat { get { painter.opacity } set { painter.opacity = newValue; setNeedsDisplay() } }
     private let painter = GuidePainter(1)
-    private var mask: FocusMask?
+    private var shownMask: FocusMask?
     private var maskAlpha: CGFloat = 0
     private var maskStart: CFTimeInterval = 0
     private var focusAt: CGPoint?
@@ -91,10 +91,10 @@ final class OverlayView: UIView, UIGestureRecognizerDelegate {
 
     /// Shows the simulated focus region while it's being adjusted; it fades away by itself.
     func showMask(_ m: FocusMask) {
-        mask = m; maskAlpha = 1; maskStart = CACurrentMediaTime()
+        shownMask = m; maskAlpha = 1; maskStart = CACurrentMediaTime()
         animate()
     }
-    func fadeMask() { if maskAlpha > 0, let m = mask, CACurrentMediaTime() - maskStart > 1.4 { showMask(m) } }
+    func fadeMask() { if maskAlpha > 0, let m = shownMask, CACurrentMediaTime() - maskStart > 1.4 { showMask(m) } }
 
     private func animate() {
         if link == nil { link = CADisplayLink(target: self, selector: #selector(tick)); link?.add(to: .main, forMode: .common) }
@@ -104,7 +104,7 @@ final class OverlayView: UIView, UIGestureRecognizerDelegate {
     @objc private func tick() {
         let now = CACurrentMediaTime()
         var running = false
-        if mask != nil {
+        if shownMask != nil {
             let t = now - maskStart
             maskAlpha = t < 1.4 ? 1 : max(0, 1 - CGFloat((t - 1.4) / 0.5))
             if maskAlpha > 0 { running = true }
@@ -122,7 +122,7 @@ final class OverlayView: UIView, UIGestureRecognizerDelegate {
         guard !frameRect.isEmpty, let c = UIGraphicsGetCurrentContext() else { return }
         c.setStrokeColor(UIColor.white.withAlphaComponent(26 / 255).cgColor); c.setLineWidth(1 / (window?.screen.scale ?? 3))
         c.stroke(frameRect)
-        if !hidden { painter.draw(c, guideFrame, guide, quadrant, triFlip, trueSpiral: false, align: align, selected: selectedAnchor) }
+        if !guidesHidden { painter.draw(c, guideFrame, guide, quadrant, triFlip, trueSpiral: false, align: align, selected: selectedAnchor) }
         drawMask(c)
         if let p = focusAt, focusAlpha > 0 {
             let r = 34 - 8 * focusT
@@ -132,7 +132,7 @@ final class OverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func drawMask(_ c: CGContext) {
-        guard let m = mask, maskAlpha > 0.01 else { return }
+        guard let m = shownMask, maskAlpha > 0.01 else { return }
         let fr = frameRect, h = fr.height
         let cx = fr.minX + CGFloat(m.cx) * fr.width, cy = fr.minY + CGFloat(m.cy) * h
         let inner = CGFloat(m.size) * h, outer = CGFloat(m.size + Focus.featherLen(m, Float(fr.width / h))) * h

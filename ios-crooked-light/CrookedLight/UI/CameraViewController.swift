@@ -387,7 +387,7 @@ final class CameraViewController: UIViewController, OverlayListener {
 
     private func applyGuide() {
         overlay.guide = guide; overlay.quadrant = quadrant; overlay.triFlip = triFlip; overlay.align = align
-        overlay.hidden = false
+        overlay.guidesHidden = false
         for (g, t) in composeTiles { t.chosen = g == guide }
         composeSub.subviews.forEach { $0.removeFromSuperview() }
         let vars = Catalog.variants(guide)

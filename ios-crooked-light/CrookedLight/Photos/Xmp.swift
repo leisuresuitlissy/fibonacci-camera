@@ -91,7 +91,7 @@ enum Xmp {
             for s in segs { if s.marker == 0xE0 || s.marker == 0xE1 { at = s.end } else { break } }
             cutFrom = at; cutTo = at
         }
-        return Data(j[0..<cutFrom] + seg + j[cutTo...])
+        return Data(Array(j[0..<cutFrom]) + seg + Array(j[cutTo...]))
     }
 
     private static func description(_ fields: [(String, String)]) -> String {

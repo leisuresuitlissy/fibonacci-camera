@@ -100,7 +100,7 @@ jobs:
       - name: Package (unsigned app + project)
         if: always()
         run: |
-          cp build-device.log build-sim.log sim-device.txt out/ios/ 2>/dev/null || true
+          mkdir -p out/ios; cp build-device.log build-sim.log sim-device.txt out/ios/ 2>/dev/null || true
           if [ -d ios-crooked-light/build/Build/Products/Release-iphoneos/CrookedLight.app ]; then
             mkdir -p Payload && cp -R ios-crooked-light/build/Build/Products/Release-iphoneos/CrookedLight.app Payload/ && zip -qry out/crooked-light-unsigned.ipa Payload
           fi
