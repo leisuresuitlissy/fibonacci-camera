@@ -24,6 +24,7 @@ top() { adb shell dumpsys activity activities | grep -E "topResumedActivity|mRes
 alive() { adb shell pidof $PKG > /dev/null 2>&1; }
 
 # ---- clean install
+adb shell am force-stop $PKG; sleep 3                       # release the camera before the uninstall (Android 10's emulated camera hangs otherwise)
 adb uninstall $PKG > /dev/null 2>&1 || true
 adb shell 'rm -rf "/sdcard/Pictures/Crooked Light"' || true
 adb install "$APK" > "$R/install.txt" 2>&1
@@ -54,7 +55,8 @@ adb shell am force-stop $PKG
 adb shell am start -W -n $ACT -e fibShot settings > /dev/null; sleep 5
 tapOn 'content-desc="Save original copy"'; sleep 1
 shot 04-settings-save-original-off
-adb shell input swipe 540 1900 540 500 400; sleep 2           # Privacy policy sits below the fold
+adb shell input swipe 540 1500 540 500 600; sleep 2           # Privacy policy sits below the fold
+adb shell input swipe 540 1500 540 500 600; sleep 2
 check "Settings shows Privacy policy" "dump | grep -q 'text=\"Privacy policy\"'"
 tapOn 'text="Privacy policy"'; sleep 4; shot 05-privacy-policy
 top > "$R/privacy-top.txt"
