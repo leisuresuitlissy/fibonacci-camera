@@ -46,7 +46,8 @@ void main() { fragColor = lookMain(gl_FragCoord.xy); }
 
     /**
      * Tilt Shift's layer blend (TiltFx's five TILT_LAYER passes plus the SRC_OVER chain) as one pass: it reads the
-     * sharp picture and the five blur levels, and weights each exactly as TILT_LAYER does.
+     * sharp picture and the five blur levels. GL's miniature tuning: the levels are crossfaded so the blur grows
+     * linearly with distance from the band (TiltFx steps through them evenly, which keeps most of the feather sharp).
      */
     val TILT_COMPOSE: String get() = HEAD + body(ArtShaders.COMMON, needMain = false) + """
 uniform sampler2D b0; uniform sampler2D b1; uniform sampler2D b2; uniform sampler2D b3; uniform sampler2D b4;
@@ -54,7 +55,15 @@ out vec4 fragColor;
 float layerT(vec2 p) {
     vec2 d = (uvOf(p) - msk.xy) * vec2(res.x / res.y, 1.0);
     float u = clamp((abs(dot(d, vec2(-sin(msk.z), cos(msk.z)))) - msz.x) / bandFeather(), 0.0, 1.0);
-    return inFrame(p) && msk.w > 0.5 ? u * 5.0 : 0.0;
+    if (!(inFrame(p) && msk.w > 0.5)) return 0.0;
+    // Crooked Light GL's miniature: the blur grows in a straight line with distance from the band, like a real
+    // lens's depth of field, so it starts right at the band's edge. The levels double (1/16 .. 1 of the radius),
+    // so t is the level position whose crossfaded blur equals u of the radius.
+    if (u <= 0.0625) return u / 0.0625;
+    if (u <= 0.125) return 1.0 + (u - 0.0625) / 0.0625;
+    if (u <= 0.25) return 2.0 + (u - 0.125) / 0.125;
+    if (u <= 0.5) return 3.0 + (u - 0.25) / 0.25;
+    return 4.0 + (u - 0.5) / 0.5;
 }
 vec4 lyrOf(vec4 c, float t, float i) { return c * (1.0 - clamp(t - i, 0.0, 1.0)); }
 vec4 over(vec4 dst, vec4 src) { return src + dst * (1.0 - src.a); }

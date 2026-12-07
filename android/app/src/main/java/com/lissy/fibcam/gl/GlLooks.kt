@@ -19,8 +19,9 @@ import kotlin.math.min
  *
  *  - Every Look but Tilt Shift: its AGSL body (Art.lookSource), ported by [GlslPort], in one pass, exactly as the
  *    Android 13+ path runs it as one RuntimeShader. Identical maths.
- *  - Tilt Shift: the same structure as TiltFx (five blur levels, each double the last, crossfaded by
- *    TILT_LAYER's weights, sharp picture on top, then TILT_GRADE). The one part that cannot be shared is the
+ *  - Tilt Shift: the same structure as TiltFx (five blur levels, each double the last, sharp picture on top, then
+ *    TILT_GRADE), with GL's own miniature tuning (Lissy, 7 Dec): blur that grows linearly from the band's edge,
+ *    a 1.5x larger radius and a punchier grade (see TILT_COMPOSE, radius, miniatureGrade). The one part that cannot be shared is the
  *    platform blur (RenderEffect.createBlurEffect, API 31+): here it is a separable Gaussian on a mip-mapped
  *    copy, with HWUI's radius-to-sigma rule (0.57735 × radius + 0.5).
  */
@@ -81,7 +82,7 @@ class GlLooks {
         val w = src.w; val h = src.h
         // TiltFx.effect: the radius is a share of the frame's short side
         val r = radius(Art.eff(mode, raw), min(f[2], f[3]))
-        val grade = program("TILT_GRADE", GlslPort.fragment(ArtShaders.TILT_GRADE))
+        val grade = program("TILT_GRADE_GL", GlslPort.fragment(miniatureGrade(ArtShaders.TILT_GRADE)))
         val out = target("out", w, h)
         if (r < 1f) {   // TiltFx: no blur, just the grade
             pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex) }
@@ -205,12 +206,26 @@ class GlLooks {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         }
 
-        /** TiltFx.radius, copied so this path never loads the API 33 TiltFx class on Android 10–12. */
+        /**
+         * TiltFx.radius with GL's miniature tuning: 16.5% of the short side at full Depth (the original: 11%), scaled
+         * by Intensity the same way. Kept here so this path never loads the API 33 TiltFx class on Android 10–12.
+         */
         fun radius(v: FloatArray, s: Float): Float {
             val a = v[0]
             val ramp = if (a < 0.5f) a * 2f else 1f + (a - 0.5f) * 0.5f
-            return s * 0.11f * v.getOrElse(7) { 0f } * ramp
+            return s * MINI_RADIUS * v.getOrElse(7) { 0f } * ramp
         }
+        const val MINI_RADIUS = 0.165f
+
+        /**
+         * Tilt Shift's grade with GL's miniature tuning, on the original's TILT_GRADE source: crisper detail in the
+         * band (0.4 -> 0.6), a stronger S-curve (0.15 -> 0.4) and more colour for muted tones (0.32 -> 0.7), all
+         * still scaled by Intensity. Fails loudly if the original's grade ever changes shape.
+         */
+        fun miniatureGrade(src: String): String = listOf(
+            "c = clamp(c + (c - local) * 0.4 * k * (1.0 - soft), 0.0, 1.0);" to "c = clamp(c + (c - local) * 0.6 * k * (1.0 - soft), 0.0, 1.0);",
+            "return satur(scurve(c, 0.15 * k), 1.0 + 0.32 * k * (1.0 - sat));" to "return satur(scurve(c, 0.4 * k), 1.0 + 0.7 * k * (1.0 - sat));",
+        ).fold(src) { acc, (a, b) -> require(a in acc) { "Tilt grade changed: $a" }; acc.replace(a, b) }
 
         fun link(vs: String, fs: String, name: String): Int {
             fun compile(type: Int, src: String): Int {
