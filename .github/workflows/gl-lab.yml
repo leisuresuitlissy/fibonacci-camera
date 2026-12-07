@@ -71,6 +71,7 @@ jobs:
           for i in 04 23; do curl -fsSL --max-time 30 "http://r0k.us/graphics/kodak/kodak/kodim$i.png" -o "lab/k$i.png" || rm -f "lab/k$i.png"; done
           python3 .github/gllab/fixtures.py lab
           curl -fsSL --max-time 120 -o original.apk "https://github.com/${{ github.repository }}/releases/download/android-latest/fibonacci-camera.apk" || rm -f original.apk
+          curl -fsSL --max-time 120 -o previous-gl.apk "https://github.com/${{ github.repository }}/releases/download/gl-prototype/crooked-light-gl-prototype.apk" || rm -f previous-gl.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -86,7 +87,7 @@ jobs:
           ram-size: 4096M
           heap-size: 576M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          script: bash .github/gllab/run.sh crooked-light-gl-prototype.apk lab out original.apk
+          script: bash .github/gllab/run.sh crooked-light-gl-prototype.apk lab out original.apk previous-gl.apk
       - name: Compare the renderers
         if: always()
         run: |

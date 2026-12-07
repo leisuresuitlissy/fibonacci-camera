@@ -300,7 +300,7 @@ class GalleryGrid(
             val out = ArrayList<Item>()
             val seen = HashSet<Long>()
             val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
-            val where = "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) OR " + AppPhotos.OTHER_FOLDER_NAMES.joinToString(" OR ") { "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" }
+            val where = AppPhotos.gallerySelection(MediaStore.MediaColumns.RELATIVE_PATH)
             val args = (AppPhotos.FOLDERS.map { "$it/" } + AppPhotos.OTHER_FOLDER_NAMES.map { "%$it/" }).toTypedArray()
             runCatching {
                 ctx.contentResolver.query(base, cols, where, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC")?.use { c ->

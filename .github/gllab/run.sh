@@ -20,6 +20,26 @@ if [ -n "$ORIG" ] && [ -f "$ORIG" ]; then
   adb install -r "$ORIG" > "$OUT/install-original.txt" 2>&1
   adb shell pm grant com.lissy.fibcam android.permission.CAMERA || true
 fi
+# ---- the gallery, part 1: the previous GL release takes two Tilt Shift photos, then this build installs over it
+OLD_GL="${5:-}"
+gshot() {   # fibShot spec: open on a Look and press the shutter
+  adb shell am force-stop $PKG
+  adb shell am start -W -n $ACT -e fibShot "$1" > /dev/null; sleep 12
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'content-desc="Take photo"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
+  if [ $# -ge 4 ]; then adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); else adb shell input tap 540 2150; fi
+  sleep 14
+}
+glFiles() { adb shell 'ls "/sdcard/Pictures/Crooked Light GL" 2>/dev/null' | tr -d '\r' | grep -c '\.jpg$'; }
+mkdir -p "$OUT/gallery"
+if [ -n "$OLD_GL" ] && [ -f "$OLD_GL" ]; then
+  adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
+  adb install -r "$OLD_GL" > "$OUT/gallery/install-previous-gl.txt" 2>&1
+  adb shell pm grant $PKG android.permission.CAMERA
+  adb shell dumpsys package $PKG | grep -E "versionCode" | head -1 | sed 's/^ */previous GL: /' >> "$OUT/gallery/gallery.txt"
+  gshot "look:TILT_SHIFT:0"; gshot "look:TILT_SHIFT:0"
+  echo "photos saved by the previous GL before this build: $(glFiles)" >> "$OUT/gallery/gallery.txt"
+fi
 adb install -r "$APK" > "$OUT/install-gl.txt" 2>&1
 adb shell pm grant $PKG android.permission.CAMERA
 adb shell pm list packages | grep -E "com.lissy.fibcam" | sort > "$OUT/packages.txt"
@@ -104,6 +124,35 @@ take() {   # name, fibShot spec, optional "x y" to tap first (moves the band / s
   sleep 14
   adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/shots/$name-log.txt" 2>/dev/null || true
 }
+# ---- the gallery, part 2: the picture-plus button, the same tap as in the original app
+openGallery() {   # name: taps the gallery button, answers Android's photo prompt with Don't allow (own photos only), counts tiles
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'content-desc="Crooked Light gallery"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
+  [ $# -ge 4 ] && adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+  sleep 4
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -i 'resource-id="[^"]*deny[^"]*"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
+  if [ $# -ge 4 ]; then adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 4; fi
+  adb exec-out screencap -p > "$OUT/gallery/$1.png"
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  local x; x=$(adb shell cat /sdcard/ui.xml)
+  local tiles; tiles=$(echo "$x" | tr '>' '\n' | grep -c 'content-desc="Photo[",]')
+  local empty=""; echo "$x" | grep -q "No Crooked Light photos yet" && empty=" (shows No Crooked Light photos yet)"
+  echo "$1: $tiles photos in the gallery, $(glFiles) in the GL folder$empty" >> "$OUT/gallery/gallery.txt"
+}
+adb shell am force-stop $PKG; adb logcat -c
+adb shell am start -W -n $ACT > /dev/null; sleep 8
+openGallery "1-after-update"
+adb shell input keyevent KEYCODE_BACK; sleep 2
+gshot "look:TILT_SHIFT:0"
+openGallery "2-after-new-capture"
+adb shell am force-stop $PKG
+adb shell am start -W -n $ACT > /dev/null; sleep 8
+openGallery "3-after-relaunch"
+adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/gallery/log.txt" 2>/dev/null || true
+adb shell 'ls -l "/sdcard/Pictures/Crooked Light GL"' > "$OUT/gallery/folder.txt" 2>&1 || true
+cat "$OUT/gallery/gallery.txt" >> "$OUT/summary.txt"
+
 adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
 take tilt-focus-on-guide-on "look:TILT_SHIFT:3:-:follow:THIRDS:0:3"
 take tilt-focus-on-guide-on-triangle "look:TILT_SHIFT:1:-:follow:TRIANGLES:0:1"

@@ -29,6 +29,14 @@ object AppPhotos {
     fun isSoftwareMark(software: String?): Boolean =
         software != null && (software.startsWith("Crooked Light") || software.startsWith("Fibonacci"))
 
+    /**
+     * The MediaStore selection for the gallery grid: the app's folders, plus any folder named in [others].
+     * Crooked Light GL has no other folder names, so the clause must not end in a dangling OR (that made the
+     * query fail and the GL gallery come up empty).
+     */
+    fun gallerySelection(column: String, others: List<String> = OTHER_FOLDER_NAMES): String =
+        (listOf("$column IN (?, ?)") + others.map { "$column LIKE ?" }).joinToString(" OR ")
+
     fun isAppPhoto(relativePath: String?, name: String?, ownedByApp: Boolean, software: () -> String? = { null }): Boolean =
         inAppFolder(relativePath) && (hasNameMark(name) || ownedByApp || isSoftwareMark(software()))
 }

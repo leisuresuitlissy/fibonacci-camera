@@ -1,5 +1,6 @@
 package com.lissy.fibcam
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,5 +40,14 @@ class AppPhotosTest {
     @Test fun theOtherFolderNamesStillNeedAMark() {
         assertTrue(AppPhotos.isAppPhoto("Pictures/Crooked_Light_Updated/", "FIB_20261120_120000.jpg", false))
         assertFalse(AppPhotos.isAppPhoto("Pictures/Crooked_Light_Photo_Selections/", "IMG_0001.jpg", false))
+    }
+
+    @Test fun gallerySelectionHasNoDanglingOrWithoutOtherFolders() {
+        assertEquals("relative_path IN (?, ?)", AppPhotos.gallerySelection("relative_path", emptyList()))
+    }
+
+    @Test fun gallerySelectionAddsOneLikePerOtherFolder() {
+        assertEquals("relative_path IN (?, ?) OR relative_path LIKE ? OR relative_path LIKE ?",
+            AppPhotos.gallerySelection("relative_path", listOf("a", "b")))
     }
 }
