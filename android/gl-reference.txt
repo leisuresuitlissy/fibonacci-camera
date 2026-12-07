@@ -9,5 +9,5 @@ gl-version=0.2.80
 # GL-only (7 Dec): Tilt Shift miniature tuning - linear blur ramp from the band edge, radius 16.5% (OG 11%), stronger grade.
 # Google Play release prep (7 Dec): user-visible name "Crooked Light", compile/target API 36, no photo-reading
 # permissions, no self-updater, new shots in Pictures/Crooked Light. Settings > Privacy policy opens this address
-# (placeholder until Lissy gives the real one).
-privacy-url=https://example.com/crooked-light/privacy
+# (Lissy, 7 Dec).
+privacy-url=https://leisuresuitlissy.com.au/crooked-light/privacy/
