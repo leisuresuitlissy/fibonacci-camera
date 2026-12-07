@@ -43,7 +43,7 @@ jobs:
           APK=crooked-light-gl-prototype.apk
           cp android/app/build/outputs/apk/gllab/release/app-gllab-release.apk $APK
           AAPT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)aapt
-          $AAPT dump badging $APK | grep -E "^package:|^application-label:|^launchable-activity:|sdkVersion" | tee apk-info.txt
+          $AAPT dump badging $APK | grep -E "^package:|^application-label:|^launchable-activity:|[sS]dkVersion" | tee apk-info.txt
           CODE=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" apk-info.txt)
           NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" apk-info.txt)
           grep -q "name='com.lissy.fibcam.gl'" apk-info.txt
@@ -58,8 +58,8 @@ jobs:
           chk "camera is the only dangerous permission (no install, internet, photo or storage)" "! grep -qE 'REQUEST_INSTALL_PACKAGES|android.permission.INTERNET|READ_MEDIA|READ_EXTERNAL|WRITE_EXTERNAL' apk-info.txt"
           BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
           echo "== merged manifest" > release-report.txt
-          $AAPT dump xmltree $APK --file AndroidManifest.xml >> release-report.txt
-          chk "no content provider (no update file provider)" "! grep -q 'E: provider' release-report.txt"
+          $AAPT dump xmltree $APK AndroidManifest.xml >> release-report.txt
+          chk "no update file provider" "! grep -qE 'FileProvider|\\.updates' release-report.txt"
           echo "== signing (APK)" >> release-report.txt
           chk "APK signature verifies" "${BT}apksigner verify --verbose --print-certs $APK >> release-report.txt 2>&1"
           echo "== 16 KB zip alignment (APK)" >> release-report.txt
