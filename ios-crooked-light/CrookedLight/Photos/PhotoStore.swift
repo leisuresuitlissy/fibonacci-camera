@@ -82,7 +82,7 @@ final class PhotoStore {
 
     /// Shots whose pictures are still in the library, newest first (deleted elsewhere = gone from the list).
     func live() -> [Shot] {
-        guard canRead else { return [] }
+        guard canRead, !shots.isEmpty else { return [] }
         let ids = shots.flatMap { $0.deleteTargets }
         let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         var have = Set<String>()

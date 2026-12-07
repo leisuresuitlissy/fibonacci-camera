@@ -49,6 +49,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf]
+        # with Limited access the app only reads back its own photos: no "select more photos" alert at every launch
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         NSCameraUsageDescription: Crooked Light uses the camera to take photos. Pictures are processed on your iPhone and never uploaded.
         NSPhotoLibraryUsageDescription: Crooked Light saves your photos to your library and shows the ones it took in its own gallery. Nothing is uploaded.
         NSPhotoLibraryAddUsageDescription: Crooked Light saves the photos you take to your library.
