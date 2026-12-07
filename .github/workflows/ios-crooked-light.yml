@@ -89,6 +89,9 @@ jobs:
           # if the grant didn't land as full access (auth_value 2), write it the way Settings would
           sqlite3 "$TCC" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('kTCCServicePhotos', '$BUNDLE', 0, 2, 2, 1, 0);" || true
           sqlite3 "$TCC" "select service, client, auth_value from access where client like '%crookedlight%';" || true
+          # privacy daemons cache answers: reboot the Simulator so the grant is what the app sees
+          xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
           xcrun simctl launch "$UDID" $BUNDLE -clShot "look:TILT_SHIFT:0;capture;viewer" > /dev/null
           sleep 6; xcrun simctl io "$UDID" screenshot ../out/ios/screens/10-before-capture.png
           sleep 8; xcrun simctl io "$UDID" screenshot ../out/ios/screens/11-viewer-after-capture.png
