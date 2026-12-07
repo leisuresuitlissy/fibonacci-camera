@@ -35,6 +35,9 @@ im.save(os.path.join(lab, "orient.png"))
 
 # An elevated street scene with objects at many distances: what Tilt Shift's miniature effect is for
 subprocess.check_call([sys.executable, os.path.join(here, "scene.py"), os.path.join(lab, "elevated.png")])
+# Fine detail everywhere (portrait and landscape): Tilt Shift's band, feather and blur radius are measured on it (tilt.py)
+subprocess.check_call([sys.executable, os.path.join(here, "detail.py"), os.path.join(lab, "detail.png"), "1200", "1600"])
+subprocess.check_call([sys.executable, os.path.join(here, "detail.py"), os.path.join(lab, "detailland.png"), "1600", "1200"])
 have = set(os.listdir(lab))
 photos = [f for f in ["k04.png", "k23.png"] if f in have]
 # Every Look and its controls (slot, label), as ArtMode.controls lists them in the reference build (0.2.85).
@@ -68,6 +71,14 @@ lines.append("TILT_SHIFT__desk__wide_hard|desk.png|TILT_SHIFT|2=100,4=0,7=100")
 for tag, kv in [("def", ""), ("angled_offcentre", "1=62,3=40"), ("narrow_strong", "2=15,7=100"), ("wide_soft", "2=70,4=100"),
                 ("intensity100", "0=100"), ("depth25", "7=25")]:
     lines.append(f"TILT_SHIFT__elevated__{tag}|elevated.png|TILT_SHIFT|{kv}")
+# Tilt Shift on the detail chart: defaults, then every control at 0 and 100 with the rest at their defaults
+lines.append("TILT_SHIFT__detail__def|detail.png|TILT_SHIFT|")
+for sl in LOOKS["TILT_SHIFT"]:
+    for pct in (0, 100):
+        lines.append(f"TILT_SHIFT__detail__s{sl}_{pct}|detail.png|TILT_SHIFT|{sl}={pct}")
+lines.append("TILT_SHIFT__detail__angled_offcentre|detail.png|TILT_SHIFT|1=30,3=75")
+lines.append("TILT_SHIFT__detailland__def|detailland.png|TILT_SHIFT|")
+lines.append("TILT_SHIFT__detailland__angled_offcentre|detailland.png|TILT_SHIFT|1=30,3=75")
 for i, n in enumerate(["off", "warm", "cool", "neutral", "mixed", "random"]):
     lines.append(f"HOLGA__elevated__leak_{n}_50|elevated.png|HOLGA|5={i}")
 open(os.path.join(lab, "spec.txt"), "w").write("\n".join(lines) + "\n")

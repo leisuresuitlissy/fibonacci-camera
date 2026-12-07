@@ -186,6 +186,9 @@ if [ "$API" = "30" ]; then
   echo "lab skipped on Android 11 (adb can't write the app's folder there)" >> "$OUT/summary.txt"
   SPEC=""
 fi
+if [ -n "$SPEC" ] && [ -n "${LAB_ONLY:-}" ]; then   # a focused run: only the cases named LAB_ONLY*
+  grep "^${LAB_ONLY}" "$LAB/$SPEC" > "$LAB/spec-only.txt" || true; SPEC=spec-only.txt
+fi
 if [ -n "$SPEC" ]; then
 for f in "$LAB"/*.png "$LAB"/*.jpg; do adb push "$f" $D/ > /dev/null; done
 adb push "$LAB/$SPEC" $D/spec.txt > /dev/null

@@ -13,6 +13,10 @@ on:
         description: 'Publish the APK to gl-prototype (false = checks only, results go to the gl-checks prerelease)'
         type: boolean
         default: true
+      lab_only:
+        description: 'Only render lab cases whose name starts with this (e.g. TILT_SHIFT__); empty = all'
+        type: string
+        default: ''
 permissions:
   contents: write
 jobs:
@@ -79,6 +83,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Run
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          LAB_ONLY: ${{ inputs.lab_only }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
@@ -92,6 +98,8 @@ jobs:
         if: always()
         run: |
           if ls out/compare/*__agsl.png > /dev/null 2>&1; then python3 .github/gllab/compare.py out/compare out/compare-sheets; fi
+          if ls out/compare/TILT_SHIFT__*__agsl.png > /dev/null 2>&1; then python3 .github/gllab/tilt.py lab out/compare out/tilt > out/tilt-log.txt 2>&1 || tail -5 out/tilt-log.txt; fi
+          if ls out/saved/*_tilt-shift.jpg > /dev/null 2>&1; then python3 .github/gllab/tilt_live.py out > out/tilt-live-log.txt 2>&1 || tail -5 out/tilt-live-log.txt; fi
           rm -f out/compare/*__agsl.png out/compare/*__gl.png
           cd out && zip -qr ../gl-api${{ matrix.api }}.zip . && cd .. && ls -la gl-api${{ matrix.api }}.zip
       - uses: actions/upload-artifact@v4
