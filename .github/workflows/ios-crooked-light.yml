@@ -163,7 +163,8 @@ jobs:
       - uses: ncipollo/release-action@v1
         with:
           tag: ios-check
-          commit: ${{ github.sha }}
+          # the tag sits on the 1016 commit: a token from Actions may not create a tag on a commit that adds workflow files
+          commit: 5b4605b6fda33cf8c03c5e80a37ef7003b91e12a
           name: Crooked Light iOS check (latest, not a release)
           body: Run ${{ github.run_number }} of ${{ github.sha }}. iOS build logs, Simulator screens, and Android 1016 vs iOS renders of the same picture.
           artifacts: "crooked-light-ios-check.zip,crooked-light-unsigned.ipa"
