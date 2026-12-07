@@ -22,15 +22,20 @@ if [ -n "$ORIG" ] && [ -f "$ORIG" ]; then
 fi
 # ---- the gallery, part 1: the previous GL release takes two Tilt Shift photos, then this build installs over it
 OLD_GL="${5:-}"
+bounds() {   # centre "x y" of the first node matching the grep pattern in a fresh UI dump, or nothing
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -i "$1" | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+' | tr '\n' ' ' |
+    awk 'NF >= 4 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }'
+}
 gshot() {   # fibShot spec: open on a Look and press the shutter
+  local p
   adb shell am force-stop $PKG
   adb shell am start -W -n $ACT -e fibShot "$1" > /dev/null; sleep 12
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'content-desc="Take photo"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
-  if [ $# -ge 4 ]; then adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); else adb shell input tap 540 2150; fi
+  p=$(bounds 'content-desc="Take photo"'); adb shell input tap ${p:-540 2150}
   sleep 14
+  return 0
 }
-glFiles() { adb shell 'ls "/sdcard/Pictures/Crooked Light GL" 2>/dev/null' | tr -d '\r' | grep -c '\.jpg$'; }
+glFiles() { adb shell 'ls "/sdcard/Pictures/Crooked Light GL" 2>/dev/null' | tr -d '\r' | grep -c '\.jpg$' || true; }
 mkdir -p "$OUT/gallery"
 if [ -n "$OLD_GL" ] && [ -f "$OLD_GL" ]; then
   adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
@@ -126,19 +131,17 @@ take() {   # name, fibShot spec, optional "x y" to tap first (moves the band / s
 }
 # ---- the gallery, part 2: the picture-plus button, the same tap as in the original app
 openGallery() {   # name: taps the gallery button, answers Android's photo prompt with Don't allow (own photos only), counts tiles
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'content-desc="Crooked Light gallery"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
-  [ $# -ge 4 ] && adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+  local name="$1" p x tiles empty=""
+  p=$(bounds 'content-desc="Crooked Light gallery"'); [ -n "$p" ] && adb shell input tap $p
   sleep 4
+  p=$(bounds 'resource-id="[^"]*deny[^"]*"'); if [ -n "$p" ]; then adb shell input tap $p; sleep 4; fi
+  adb exec-out screencap -p > "$OUT/gallery/$name.png"
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -i 'resource-id="[^"]*deny[^"]*"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
-  if [ $# -ge 4 ]; then adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 4; fi
-  adb exec-out screencap -p > "$OUT/gallery/$1.png"
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  local x; x=$(adb shell cat /sdcard/ui.xml)
-  local tiles; tiles=$(echo "$x" | tr '>' '\n' | grep -c 'content-desc="Photo[",]')
-  local empty=""; echo "$x" | grep -q "No Crooked Light photos yet" && empty=" (shows No Crooked Light photos yet)"
-  echo "$1: $tiles photos in the gallery, $(glFiles) in the GL folder$empty" >> "$OUT/gallery/gallery.txt"
+  x=$(adb shell cat /sdcard/ui.xml)
+  tiles=$(echo "$x" | tr '>' '\n' | grep -c 'content-desc="Photo[",]' || true)
+  echo "$x" | grep -q "No Crooked Light photos yet" && empty=" (shows No Crooked Light photos yet)"
+  echo "$name: $tiles photos in the gallery, $(glFiles) in the GL folder$empty" >> "$OUT/gallery/gallery.txt"
+  return 0
 }
 adb shell am force-stop $PKG; adb logcat -c
 adb shell am start -W -n $ACT > /dev/null; sleep 8
