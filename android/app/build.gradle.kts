@@ -7,12 +7,12 @@ val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
     namespace = "com.lissy.fibcam"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.lissy.fibcam"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = runNumber
         // The readable version: the line in version.txt (e.g. 0.2) plus the build number, e.g. 0.2.18.
         versionName = rootProject.file("version.txt").takeIf { it.exists() }?.readText()?.trim()?.let { "$it.$runNumber" } ?: "0.1.$runNumber"
@@ -20,21 +20,18 @@ android {
 
     buildFeatures { buildConfig = true }
 
-    // direct: sideloaded beta builds with the in-app updater (the APK behind the QR code).
-    // play:   for Google Play, where Play handles updates: no updater, no install permission.
+    // direct: the original app's values, kept on this branch only to run the shared unit tests.
+    // gllab:  Crooked Light for Google Play (the OpenGL build): no self-updater anywhere on this branch.
     flavorDimensions += "distribution"
-    // The original app's own values; Crooked Light GL (gllab) overrides them below.
-    val repoDownloads = "https://github.com/leisuresuitlissy/fibonacci-camera/releases/download/"
     defaultConfig {
         buildConfigField("boolean", "GL_LOOKS", "false")
-        buildConfigField("String", "UPDATE_MANIFEST", "\"${repoDownloads}android-latest/latest.json\"")
-        buildConfigField("String", "UPDATE_PREFIX", "\"$repoDownloads\"")
         buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light\"")
         buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Fibonacci Camera\"")
+        buildConfigField("String", "LEGACY_PHOTO_DIR2", "\"Pictures/Fibonacci Camera\"")
+        buildConfigField("String", "PRIVACY_POLICY_URL", "\"${rootProject.file("gl-reference.txt").readLines().first { it.startsWith("privacy-url=") }.substringAfter("=").trim()}\"")
     }
     productFlavors {
-        create("direct") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "true") }
-        create("play") { dimension = "distribution"; buildConfigField("boolean", "UPDATER_ENABLED", "false") }
+        create("direct") { dimension = "distribution" }
         // Crooked Light GL (gl-looks-prototype branch only): the full app with every Look on OpenGL ES, installed as
         // its own app next to Crooked Light (own id, name, photo folder and download), never over it.
         // The reference build it matches is in gl-reference.txt. Its version code stays above the prototype's (1..3).
@@ -43,12 +40,12 @@ android {
             // Lissy's version label for the GL app; the code keeps climbing so every build installs over the last
             versionCode = 1000 + runNumber
             versionName = rootProject.file("gl-reference.txt").readLines().first { it.startsWith("gl-version=") }.substringAfter("=").trim()
-            // No self-updater (Google Play doesn't allow one, Lissy 6 Dec): no update checks, downloads or installs,
-            // no install permission, no file provider, no internet permission (src/gllab/AndroidManifest.xml).
-            buildConfigField("boolean", "UPDATER_ENABLED", "false")
+            // Google Play release (Lissy 7 Dec): no self-updater, no photo-reading permissions. New shots go to
+            // Pictures/Crooked Light; the two older GL folders stay listed so photos survive an in-place upgrade.
             buildConfigField("boolean", "GL_LOOKS", "true")
-            buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light GL\"")
-            buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Crooked Light GL prototype\"")
+            buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light\"")
+            buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Crooked Light GL\"")
+            buildConfigField("String", "LEGACY_PHOTO_DIR2", "\"Pictures/Crooked Light GL prototype\"")
         }
     }
 

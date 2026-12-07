@@ -11,8 +11,11 @@ package com.lissy.fibcam
  *  - the EXIF Software tag says Crooked Light (edited copies since 22 Nov).
  */
 object AppPhotos {
-    /** Where the app has saved: the folder kept from the Fibonacci Camera days, and the newer Crooked Light one. */
-    val FOLDERS = listOf(BuildConfig.LEGACY_PHOTO_DIR, BuildConfig.PHOTO_DIR)   // Crooked Light GL: its own folders only
+    /**
+     * Where the app has saved: the current folder and the older ones, which stay where they are.
+     * GL / Play build: Pictures/Crooked Light (new), Crooked Light GL and Crooked Light GL prototype (older builds).
+     */
+    val FOLDERS = listOf(BuildConfig.LEGACY_PHOTO_DIR2, BuildConfig.LEGACY_PHOTO_DIR, BuildConfig.PHOTO_DIR).distinct()
     /** Folder names Lissy has seen app photos in. Nothing in the app's history writes them, so they still need a mark. */
     val OTHER_FOLDER_NAMES = if (BuildConfig.GL_LOOKS) emptyList() else listOf("Crooked_Light_Updated", "Crooked_Light_Photo_Selections")
 
@@ -35,7 +38,7 @@ object AppPhotos {
      * query fail and the GL gallery come up empty).
      */
     fun gallerySelection(column: String, others: List<String> = OTHER_FOLDER_NAMES): String =
-        (listOf("$column IN (?, ?)") + others.map { "$column LIKE ?" }).joinToString(" OR ")
+        (listOf("$column IN (${FOLDERS.joinToString(", ") { "?" }})") + others.map { "$column LIKE ?" }).joinToString(" OR ")
 
     fun isAppPhoto(relativePath: String?, name: String?, ownedByApp: Boolean, software: () -> String? = { null }): Boolean =
         inAppFolder(relativePath) && (hasNameMark(name) || ownedByApp || isSoftwareMark(software()))

@@ -218,11 +218,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (r.resultCode == RESULT_OK) afterDelete() else { deleting = null; Toast.makeText(this, "Photo kept", Toast.LENGTH_SHORT).show() }
     }
 
-    /** Photo access for the gallery grid, asked the first time it opens. Whatever is granted (all, some, none) is respected. */
-    private val askPhotos = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        galleryView?.let { it.setCanAskForMore(!fullPhotoAccess()); it.reload() } ?: showGallery()
-    }
-
     /** "Choose from device" in the gallery grid: Android's multi-select picker. Cancelling just returns to the grid. */
     private val pickDevice = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         if (uris.isNotEmpty()) galleryView?.showPicked(uris)
@@ -237,7 +232,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     }
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startCamera() else gate("Camera access was refused. Allow it in Settings → Apps → Crooked Light → Permissions.")
+        if (ok) startCamera() else cameraRefused()
     }
 
     // =========================================================== lifecycle
@@ -306,8 +301,6 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (shot == "settings") root.post { openSettings() }
         renderShot?.let { r -> root.post { showRenderTest(r) } }
         if (evAtStart) root.postDelayed({ openEv() }, 2500)
-        Updater.listener = { st -> runOnUiThread { onUpdateStatus(st) } }
-        analysisExecutor.execute { Updater.cleanUp(this) }     // the first check happens in onResume
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else askCamera.launch(Manifest.permission.CAMERA)
     }
@@ -346,18 +339,11 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (g != null) sensors.registerListener(this, g, SensorManager.SENSOR_DELAY_UI)
         if (orientation.canDetectOrientation()) orientation.enable()
         loadThumb()
-        galleryView?.setCanAskForMore(!fullPhotoAccess())
-        galleryView?.reload()                              // back from Share, Edit or Settings: ticks are kept
-        if (shot == null) {
-            checkForUpdate(manual = false)                 // throttled to every six hours inside
-            pendingInstall?.let { f -> if (canInstall()) { pendingInstall = null; launchInstall(f) } }
-            overlay.postDelayed({ maybeOfferUpdate() }, 1500)
+        if (provider == null && gateMsg.visibility == View.VISIBLE &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            gateMsg.setOnClickListener(null); gateMsg.isClickable = false; startCamera()   // allowed in Settings while away
         }
-    }
-
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        lastTouch = SystemClock.uptimeMillis()
-        return super.dispatchTouchEvent(ev)
+        galleryView?.reload()                              // back from Share, Edit or Settings: ticks are kept
     }
 
     override fun onPause() {
@@ -1151,6 +1137,14 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     private fun gate(msg: String) { gateMsg.text = msg; gateMsg.visibility = View.VISIBLE }
 
+    /** Camera refused: say so, and a tap opens the app's own Settings page. Coming back with it allowed starts the camera (onResume). */
+    private fun cameraRefused() {
+        gate("Crooked Light needs the camera to take photos.\n\nTap to allow it in Settings → Permissions → Camera.")
+        gateMsg.setOnClickListener {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
+        }
+    }
+
     // =========================================================== settings
     private fun applySettingsInsets(v: View) {
         val lp = v.layoutParams as FrameLayout.LayoutParams
@@ -1223,10 +1217,17 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
         body.addView(actionCard("Reset camera settings", R.drawable.ic_reset_cam) { confirmReset() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(24f) })
         body.addView(actionCard("About Crooked Light", R.drawable.ic_chevron) { showAbout() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(10f) })
+        body.addView(actionCard("Privacy policy", R.drawable.ic_chevron) { openPrivacyPolicy() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(10f) })
 
         root.addView(page, lp(match, match))
         settingsView = page
         applySettingsInsets(page)
+    }
+
+    /** Settings → Privacy policy: the public policy page, in the browser. */
+    private fun openPrivacyPolicy() {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.PRIVACY_POLICY_URL)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+            .onFailure { Toast.makeText(this, "No browser found. The policy is at ${BuildConfig.PRIVACY_POLICY_URL}", Toast.LENGTH_LONG).show() }
     }
 
     private fun closeSettings() { settingsView?.let { root.removeView(it) }; settingsView = null }
@@ -1242,7 +1243,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                 dlg.dismiss()
                 val keep = setOf("lastUri", "thumbUri", "firstUri")
                 val e = prefs.edit()
-                for (k in prefs.all.keys) if (k !in keep && !k.startsWith("art:") && !k.startsWith("upd")) e.remove(k)
+                for (k in prefs.all.keys) if (k !in keep && !k.startsWith("art:") ) e.remove(k)
                 e.putBoolean("double", false).commit()
                 camera?.cameraControl?.setExposureCompensationIndex(0)
                 prefs.edit().remove("firstUri").putFloat("ev", 0f).commit()
@@ -1252,31 +1253,16 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
     }
 
-    private var settingsStatus: TextView? = null
-    private var settingsAction: TextView? = null
-
     private fun showAbout() {
         sheet { box, dlg ->
             box.addView(label("Crooked Light", 17f, cText, T.semibold))
-            box.addView(label("Version ${Updater.installedName(this)} (build ${Updater.installedCode(this)})", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(14f)) })
-            if (!Updater.enabled) {
-                box.addView(label("Updates come through Google Play.", 12f, cMuted).apply { setPadding(0, 0, 0, dpi(12f)) })
-            } else {
-                settingsStatus = label("", 12.5f, cGold).apply { setPadding(0, 0, 0, dpi(12f)) }
-                box.addView(settingsStatus)
-                settingsAction = sheetButton("Check for updates", false) { onSettingsAction() }
-                box.addView(settingsAction, LinearLayout.LayoutParams(match, wrap))
-                onUpdateStatus(Updater.status)
-            }
+            box.addView(label("Version ${installedName()} (build ${installedCode()})", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(14f)) })
+            box.addView(label("Updates come through Google Play.", 12f, cMuted).apply { setPadding(0, 0, 0, dpi(12f)) })
             box.addView(sheetButton("Done", true) { dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
-            dlg.setOnDismissListener { settingsStatus = null; settingsAction = null }
         }
     }
 
     // =========================================================== sheets
-    private var lastTouch = 0L
-    private var offered: Updater.Release? = null      // the release waiting for a quiet moment to be offered
-    private var pendingInstall: java.io.File? = null  // a verified APK waiting on the "install unknown apps" permission
 
     /** A dark sheet in the app's own style. */
     private fun sheet(build: (LinearLayout, android.app.Dialog) -> Unit): android.app.Dialog {
@@ -1703,127 +1689,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }, lp(wrap, wrap, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dpi(40f) })
     }
 
-    // =========================================================== updates
-    private fun onSettingsAction() {
-        when (val st = Updater.status) {
-            is Updater.Status.Available -> startDownload(st.r)
-            is Updater.Status.Downloading -> confirmCancel()
-            is Updater.Status.Ready -> installOrAsk(st.apk)
-            is Updater.Status.Checking -> {}
-            else -> checkForUpdate(manual = true)
-        }
-    }
-
-    private fun checkForUpdate(manual: Boolean) {
-        if (!Updater.enabled) return
-        analysisExecutor.execute {
-            val r = Updater.check(this, prefs, manual)
-            runOnUiThread {
-                if (r != null) { offered = r; if (manual) showUpdateOffer(r) else maybeOfferUpdate() }
-            }
-        }
-    }
-
-    /** Offers an update only at a quiet moment: the camera screen in front, and no touches for a few seconds. */
-    private fun maybeOfferUpdate() {
-        val r = offered ?: return
-        if (isFinishing || !hasWindowFocus() || SystemClock.uptimeMillis() - lastTouch < 5000) {
-            overlay.postDelayed({ maybeOfferUpdate() }, 4000); return
-        }
-        showUpdateOffer(r)
-    }
-
-    private fun showUpdateOffer(r: Updater.Release) {
-        offered = null
-        sheet { box, dlg ->
-            box.addView(label("Update available", 17f, cText, T.semibold))
-            box.addView(label("Crooked Light v${r.versionName} is ready to install.", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(12f)) })
-            if (r.notes.isNotEmpty()) {
-                box.addView(label("WHAT'S NEW", 10f, cGold, mono, 0.13f))
-                for (n in r.notes) box.addView(label("·  $n", 13f, cText).apply { setPadding(0, dpi(5f), 0, 0) })
-            }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(18f), 0, 0) }
-            row.addView(sheetButton("Not now", false) { Updater.dismiss(prefs, r); dlg.dismiss() },
-                LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dpi(10f) })
-            row.addView(sheetButton("Download update", true) { dlg.dismiss(); startDownload(r) }, LinearLayout.LayoutParams(0, wrap, 1.4f))
-            box.addView(row)
-        }
-    }
-
-    private fun startDownload(r: Updater.Release) {
-        if (Updater.status is Updater.Status.Downloading) return
-        Thread {
-            val (apk, err) = Updater.download(this, r)
-            runOnUiThread {
-                when {
-                    apk != null -> installOrAsk(apk)
-                    err != null -> sheet { box, dlg ->
-                        box.addView(label("Update not installed", 17f, cText, T.semibold))
-                        box.addView(label(err, 13f, cMuted).apply { setPadding(0, dpi(8f), 0, dpi(16f)) })
-                        box.addView(sheetButton("Open the download page instead", false) {
-                            dlg.dismiss(); startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.url)))
-                        }, LinearLayout.LayoutParams(match, wrap))
-                        box.addView(sheetButton("Close", false) { dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
-                    }
-                }
-            }
-        }.start()
-    }
-
-    private fun confirmCancel() {
-        sheet { box, dlg ->
-            box.addView(label("Stop the download?", 17f, cText, T.semibold))
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(18f), 0, 0) }
-            row.addView(sheetButton("Keep going", false) { dlg.dismiss() }, LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dpi(10f) })
-            row.addView(sheetButton("Stop", true) { Updater.cancelDownload(); dlg.dismiss() }, LinearLayout.LayoutParams(0, wrap, 1f))
-            box.addView(row)
-        }
-    }
-
-    private fun canInstall() = Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()
-
-    /** Android has to allow installs from this app once. Explain, open the right setting, carry on when they're back. */
-    private fun installOrAsk(apk: java.io.File) {
-        if (canInstall()) { launchInstall(apk); return }
-        pendingInstall = apk
-        sheet { box, dlg ->
-            box.addView(label("One permission", 17f, cText, T.semibold))
-            box.addView(label("Android requires permission to install updates downloaded directly from Crooked Light. Enable this permission to continue.",
-                13f, cMuted).apply { setPadding(0, dpi(8f), 0, dpi(16f)) })
-            box.addView(sheetButton("Open settings", true) {
-                dlg.dismiss()
-                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-            }, LinearLayout.LayoutParams(match, wrap))
-            box.addView(sheetButton("Not now", false) { pendingInstall = null; dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
-        }
-    }
-
-    /** Hands the verified APK to Android's own installer; the user confirms there. Nothing installs silently. */
-    private fun launchInstall(apk: java.io.File) {
-        runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", apk)
-            startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }.onFailure {
-            Toast.makeText(this, "Couldn't open the installer: opening the download page instead.", Toast.LENGTH_LONG).show()
-            (Updater.status as? Updater.Status.Ready)?.let { st -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.r.url))) }
-        }
-    }
-
-    private fun onUpdateStatus(st: Updater.Status) {
-        val (text, action) = when (st) {
-            is Updater.Status.Checking -> "Checking for updates…" to "Checking…"
-            is Updater.Status.UpToDate -> "You're up to date." to "Check for updates"
-            is Updater.Status.Failed -> "Unable to check for updates. Try again later." to "Check for updates"
-            is Updater.Status.Available -> "Update available: v${st.r.versionName}" + (if (st.r.notes.isNotEmpty()) "\n" + st.r.notes.joinToString("\n") { "·  $it" } else "") to "Download update"
-            is Updater.Status.Downloading -> "Downloading update…" + (if (st.pct >= 0) " ${st.pct}%" else "") to "Stop download"
-            is Updater.Status.Ready -> "Update downloaded and checked: v${st.r.versionName}" to "Install update"
-            else -> "" to "Check for updates"
-        }
-        settingsStatus?.text = text; settingsAction?.text = action
-    }
+    private fun installedInfo() = packageManager.getPackageInfo(packageName, 0)
+    private fun installedName(): String = installedInfo().versionName ?: ""
+    private fun installedCode(): Long = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(installedInfo())
 
     private fun updateHud() {
         if (!::hud.isInitialized) return
@@ -2032,8 +1900,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         val files = ArrayList<Shots.File>()
         runCatching {
             contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?, ?, ?) AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'FIB%'",
-                arrayOf("$PHOTO_DIR/", PHOTO_DIR, "$LEGACY_PHOTO_DIR/", LEGACY_PHOTO_DIR), null)?.use { c ->
+                "${MediaStore.MediaColumns.RELATIVE_PATH} IN (${AppPhotos.FOLDERS.joinToString(", ") { "?, ?" }}) AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'FIB%'",
+                AppPhotos.FOLDERS.flatMap { listOf("$it/", it) }.toTypedArray(), null)?.use { c ->
                 while (c.moveToNext()) files.add(Shots.File(c.getLong(0), c.getString(1) ?: continue))
             }
         }
@@ -2203,23 +2071,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private var galleryView: GalleryGrid? = null
     private var galleryDeleting: List<Uri>? = null
 
-    private fun photoPermissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
-        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    }
-    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
-    /** Full access to the device's photos. On Android 14+ "Select photos" grants only READ_MEDIA_VISUAL_USER_SELECTED. */
-    private fun fullPhotoAccess() = granted(photoPermissions().first())
-
-    /** The picture-plus button: asks for photo access the first time only, then opens the grid with whatever was granted. */
-    private fun openGallery() {
-        if (galleryView != null) return
-        if (!prefs.getBoolean("photoAccessAsked", false) && !fullPhotoAccess()) {
-            prefs.edit().putBoolean("photoAccessAsked", true).apply()
-            askPhotos.launch(photoPermissions())
-        } else showGallery()
-    }
+    /** The picture-plus button: the app's own photos, no permission needed (Android 10+ lists what the app saved). */
+    private fun openGallery() = showGallery()
 
     private fun showGallery() {
         if (galleryView != null) return
@@ -2228,9 +2081,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             onEdit = { openCrop(it) },                 // the grid stays open with the tick; the editor saves as it always does
             onDelete = { confirmGalleryDelete(it) },
             onClose = { closeGallery() },
-            onChooseFromDevice = { pickDevice.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            canAskForMore = !fullPhotoAccess(),
-            onAskForMore = { askPhotos.launch(photoPermissions()) })
+            onChooseFromDevice = { pickDevice.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
         root.addView(g, lp(match, match))
         galleryView = g
         g.reload()

@@ -35,10 +35,11 @@ gshot() {   # fibShot spec: open on a Look and press the shutter
   sleep 14
   return 0
 }
-glFiles() { adb shell 'ls "/sdcard/Pictures/Crooked Light GL" 2>/dev/null' | tr -d '\r' | grep -c '\.jpg$' || true; }
+# the app's photos: the older GL folder (1013 and before) plus Pictures/Crooked Light (the Play build)
+glFiles() { adb shell 'ls "/sdcard/Pictures/Crooked Light GL" "/sdcard/Pictures/Crooked Light" 2>/dev/null' | tr -d '\r' | grep -c '\.jpg$' || true; }
 mkdir -p "$OUT/gallery"
 if [ -n "$OLD_GL" ] && [ -f "$OLD_GL" ]; then
-  adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
+  adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL" "/sdcard/Pictures/Crooked Light"' || true
   adb install -r "$OLD_GL" > "$OUT/gallery/install-previous-gl.txt" 2>&1
   adb shell pm grant $PKG android.permission.CAMERA
   adb shell dumpsys package $PKG | grep -E "versionCode" | head -1 | sed 's/^ */previous GL: /' >> "$OUT/gallery/gallery.txt"
@@ -153,10 +154,15 @@ adb shell am force-stop $PKG
 adb shell am start -W -n $ACT > /dev/null; sleep 8
 openGallery "3-after-relaunch"
 adb logcat -d -s CLGL:* AndroidRuntime:E > "$OUT/gallery/log.txt" 2>/dev/null || true
-adb shell 'ls -l "/sdcard/Pictures/Crooked Light GL"' > "$OUT/gallery/folder.txt" 2>&1 || true
+adb shell 'ls -l "/sdcard/Pictures/Crooked Light GL" "/sdcard/Pictures/Crooked Light"' > "$OUT/gallery/folder.txt" 2>&1 || true
 cat "$OUT/gallery/gallery.txt" >> "$OUT/summary.txt"
 
-adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL"' || true
+# ---- Google Play release checks from a clean install (release.sh); leaves this build installed with the camera allowed
+bash "$(dirname "$0")/release.sh" "$APK" "$OUT" || true
+cat "$OUT/release/release.txt" >> "$OUT/summary.txt" 2>/dev/null || true
+adb shell pm grant $PKG android.permission.CAMERA || true
+
+adb shell 'rm -rf "/sdcard/Pictures/Crooked Light GL" "/sdcard/Pictures/Crooked Light"' || true
 take tilt-focus-on-guide-on "look:TILT_SHIFT:3:-:follow:THIRDS:0:3"
 take tilt-focus-on-guide-on-triangle "look:TILT_SHIFT:1:-:follow:TRIANGLES:0:1"
 # Focus on guide off: Angle 75% (22.5 degrees), then a tap low and right moves the band off-centre
@@ -164,10 +170,8 @@ take tilt-angled-offcentre-guide-off "look:TILT_SHIFT:3:-:-:THIRDS:0:0:set75" "0
 take plastic-depth-tap "look:HOLGA:5:1:-:THIRDS:0:0" "0.75 0.3"
 take plastic-default "look:HOLGA:0"
 take kino-default "look:KINO:0"
-adb pull "/sdcard/Pictures/Crooked Light GL/." "$OUT/saved/" > /dev/null 2>&1 || true
+adb pull "/sdcard/Pictures/Crooked Light/." "$OUT/saved/" > /dev/null 2>&1 || true
 ls -la "$OUT/saved" > "$OUT/saved-list.txt" 2>&1
-# the original app's folder must not have received anything from GL
-adb shell 'ls "/sdcard/Pictures/Crooked Light"' > "$OUT/original-folder.txt" 2>&1 || true
 
 # ---- the editor: every Look through the camera's save path and the editor's (EditParity), now on OpenGL
 adb logcat -c

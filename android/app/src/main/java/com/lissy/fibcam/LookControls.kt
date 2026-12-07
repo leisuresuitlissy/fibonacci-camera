@@ -167,9 +167,6 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         v.layoutParams = LayoutParams(w, h).apply { leftMargin = dpi(x); topMargin = dpi(y) }
     }
 
-    /** This Look has a Depth tab with the Focus on guide row, whichever tab is open. */
-    private fun guideLook(): Boolean = guide != null && mode.follows && empty.visibility != VISIBLE
-
     /** Natural height in dp for the current control. */
     private fun natural(): Float {
         if (empty.visibility == VISIBLE) return 72f
@@ -184,11 +181,38 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         val showGuide = guideShown()
         guideLine.visibility = if (showGuide) VISIBLE else GONE
         guideRow.visibility = if (showGuide) VISIBLE else GONE
-        if (empty.visibility == VISIBLE) { lp(empty, 0f, 0f, w, dpi(72f)); requestLayout(); return }
-        // Crooked Light GL: every tab of a Look sits where its Depth tab does (the Depth tab's Focus on guide row
-        // can switch on compact spacing, which nudged the panel up only on that tab)
+        if (empty.visibility == VISIBLE) { minimumHeight = 0; lp(empty, 0f, 0f, w, dpi(72f)); requestLayout(); return }
         val depthTab = 4f + 32f + 6f + 18f + 12f + GUIDE_ROW - 8f   // natural() on the Depth tab
-        val compact = if (BuildConfig.GL_LOOKS && guideLook()) dp(depthTab) > available else dp(natural()) > available
+        if (BuildConfig.GL_LOOKS) {
+            // Crooked Light GL (Lissy, 7 Dec): every tab of every Look uses the Depth tab's layout. Tabs, Reset all and
+            // the slider sit at the same heights on every tab; the space under the slider is kept for Focus on guide
+            // and left empty where a tab has no switch. A Leaks / Colour shift row goes into that space (under the
+            // slider, or in the slider's place when the tab has no slider), so nothing above it moves.
+            val compact = dp(depthTab) > available
+            val top = if (compact) 0f else 4f
+            val gap = if (compact) 4f else 6f
+            lp(names, 0f, top, dpi(wd - 121f), dpi(32f))
+            lp(divider, wd - 111f, top + 7f, dpi(1f), dpi(18f))
+            lp(reset, wd - 100f, top - 6f, dpi(100f), dpi(44f))
+            val sliderY = top + 32f + gap
+            lp(slider, 0f, sliderY, dpi(wd - 40f), dpi(18f))
+            lp(value, wd - 30f, sliderY, dpi(30f), dpi(18f))
+            val below = sliderY + 18f + (if (compact) 0f else 8f)
+            if (choices.visibility == VISIBLE) {
+                if (slider.visibility == VISIBLE) lp(choices, 0f, below + (if (compact) 2f else 9f), w, dpi(26f))
+                else lp(choices, 0f, sliderY - 4f, w, dpi(26f))
+            }
+            if (showGuide) {
+                guideState.visibility = if (compact) GONE else VISIBLE
+                guideLine.visibility = if (compact) GONE else VISIBLE
+                lp(guideLine, 0f, below, w, dpi(1f))
+                lp(guideRow, 0f, below + (if (compact) 0f else 1f), w, dpi(if (compact) 30f else 44f))
+            }
+            // the panel keeps the Depth tab's height on every tab, so whatever sits under it never shifts
+            minimumHeight = dpi(if (compact) 84f else depthTab)
+            requestLayout(); return
+        }
+        val compact = dp(natural()) > available
         val top = if (compact) 0f else 4f
         val gap = if (compact) 4f else 6f
         lp(names, 0f, top, dpi(wd - 121f), dpi(32f))

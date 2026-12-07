@@ -3,13 +3,8 @@
 
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- only to ask GitHub whether a newer build exists -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <!-- the gallery grid behind the picture-plus button; asked only when it first opens.
-         Android 14+ lets you grant just some photos (READ_MEDIA_VISUAL_USER_SELECTED). -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- No photo-reading or storage permission (Google Play, 7 Dec): the gallery lists the app's own MediaStore
+         entries, which Android 10+ allows without one, and "Choose from device" uses the system photo picker. -->
 
     <application
         android:allowBackup="true"

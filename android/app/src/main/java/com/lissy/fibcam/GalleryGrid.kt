@@ -48,8 +48,6 @@ class GalleryGrid(
     private val onDelete: (List<Uri>) -> Unit,
     private val onClose: () -> Unit,
     private val onChooseFromDevice: () -> Unit,
-    canAskForMore: Boolean,
-    private val onAskForMore: () -> Unit,
 ) : FrameLayout(ctx) {
 
     class Item(val id: Long, val uri: Uri)
@@ -68,7 +66,6 @@ class GalleryGrid(
         override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
     }
     private var loaded = false
-    private var askable = canAskForMore
 
     private fun dpf(v: Float) = context.dp(v)
     private fun dpi(v: Float) = dpf(v).roundToInt()
@@ -82,7 +79,6 @@ class GalleryGrid(
     private val bar: LinearLayout
     private val editAction: View
     private val barH: Int
-    private val more: TextView
     private val device: LinearLayout
     private val gridTop: Int
 
@@ -125,14 +121,6 @@ class GalleryGrid(
         }
         addView(device, FrameLayout.LayoutParams(wrap, dpi(48f), Gravity.END).apply { topMargin = insetTop + dpi(4f) })
 
-        // without full photo access, app photos from before a reinstall are hidden: Android's prompt again
-        more = context.text("Allow photo access to include older Crooked Light photos", 13f, T.AMBER, T.medium).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16f), 0, dpi(16f), 0); contentDescription = "Allow photo access to include older Crooked Light photos"
-            setOnClickListener { onAskForMore() }
-            visibility = if (canAskForMore) View.VISIBLE else View.GONE
-        }
-        addView(more, FrameLayout.LayoutParams(match, dpi(40f)).apply { topMargin = gridTop })
-
         // the action bar: built exactly like the viewer's (Share, Edit, Delete; 24dp icon, 12dp label)
         bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(T.CARBON); isClickable = true }
         fun action(icon: Int, name: String, act: () -> Unit) = LinearLayout(ctx).apply {
@@ -149,8 +137,6 @@ class GalleryGrid(
 
         refresh()
     }
-
-    fun setCanAskForMore(on: Boolean) { askable = on; refresh() }
 
     /** The ticked photos, in the order they appear in the grid (newest first). */
     fun selectedUris(): List<Uri> = items.filter { selection.contains(it.id) }.map { it.uri }
@@ -199,9 +185,6 @@ class GalleryGrid(
         topIcon.setImageResource(if (n == 0) R.drawable.ic_back else R.drawable.ic_close)
         topIcon.contentDescription = if (n > 0) "Clear selection" else if (fromDevice) "Back to Crooked Light gallery" else "Back to camera"
         device.visibility = if (n == 0 && !fromDevice) View.VISIBLE else View.GONE
-        val note = askable && n == 0 && !fromDevice
-        more.visibility = if (note) View.VISIBLE else View.GONE
-        (grid.layoutParams as FrameLayout.LayoutParams).let { l -> val t = gridTop + if (note) dpi(40f) else 0; if (l.topMargin != t) { l.topMargin = t; grid.layoutParams = l } }
         bar.visibility = if (selection.bar == PhotoSelection.Bar.HIDDEN) View.GONE else View.VISIBLE
         val single = selection.bar == PhotoSelection.Bar.SINGLE
         editAction.isEnabled = single

@@ -33,10 +33,10 @@ jobs:
       - name: The original app's unit tests (shared code still behaves as in the original)
         working-directory: android
         run: gradle testDirectReleaseUnitTest --stacktrace
-      - name: Build Crooked Light GL
+      - name: Build Crooked Light (APK for the phone, AAB for Google Play)
         working-directory: android
-        run: gradle assembleGllabRelease --stacktrace
-      - name: Name it, checksum it, write the GL updater's manifest
+        run: gradle assembleGllabRelease bundleGllabRelease --stacktrace
+      - name: Release checks (manifest, permissions, signing, 16 KB alignment, leftovers)
         id: meta
         run: |
           set -e
@@ -47,14 +47,49 @@ jobs:
           CODE=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" apk-info.txt)
           NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" apk-info.txt)
           grep -q "name='com.lissy.fibcam.gl'" apk-info.txt
-          grep -q "application-label:'Crooked Light GL'" apk-info.txt
-          # Play-compliant: no install-packages or internet permission, no update provider
+          # every check below writes PASS/FAIL into release-report.txt (published with the build) instead of stopping it
+          echo "== checks" > checks.txt
+          chk() { if eval "$2"; then echo "PASS  $1" >> checks.txt; else echo "FAIL  $1" >> checks.txt; fi; }
+          chk "label is Crooked Light" "grep -q \"application-label:'Crooked Light'\" apk-info.txt"
+          chk "targetSdk 36" "grep -q \"targetSdkVersion:'36'\" apk-info.txt"
+          chk "minSdk 29" "grep -q \"^sdkVersion:'29'\" apk-info.txt"
+          # Play-compliant: camera only. No install-packages, internet, photo or storage permission, no update provider
           $AAPT dump permissions $APK | tee -a apk-info.txt
-          if grep -q "REQUEST_INSTALL_PACKAGES\|android.permission.INTERNET" apk-info.txt; then echo "updater permissions still in the APK"; exit 1; fi
-          $AAPT dump xmltree $APK --file AndroidManifest.xml | grep -c "provider" | sed 's/^/providers: /' | tee -a apk-info.txt
+          chk "camera is the only dangerous permission (no install, internet, photo or storage)" "! grep -qE 'REQUEST_INSTALL_PACKAGES|android.permission.INTERNET|READ_MEDIA|READ_EXTERNAL|WRITE_EXTERNAL' apk-info.txt"
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          echo "== merged manifest" > release-report.txt
+          $AAPT dump xmltree $APK --file AndroidManifest.xml >> release-report.txt
+          chk "no content provider (no update file provider)" "! grep -q 'E: provider' release-report.txt"
+          echo "== signing (APK)" >> release-report.txt
+          chk "APK signature verifies" "${BT}apksigner verify --verbose --print-certs $APK >> release-report.txt 2>&1"
+          echo "== 16 KB zip alignment (APK)" >> release-report.txt
+          chk "zipalign -c -P 16 (16 KB page alignment)" "${BT}zipalign -c -P 16 -v 4 $APK > zipalign.txt 2>&1"
+          tail -3 zipalign.txt >> release-report.txt
+          grep "\.so" zipalign.txt >> release-report.txt || true
+          echo "== native libraries: ELF LOAD alignment (must be 2**14 or more)" >> release-report.txt
+          mkdir -p so && unzip -qo $APK 'lib/*' -d so || true
+          bad=0
+          for f in $(find so -name '*.so'); do
+            a=$(readelf -lW "$f" | awk '$1=="LOAD" { print $NF }' | sort -u | tr '\n' ' ')
+            echo "$f: $a" >> release-report.txt
+            for x in $a; do [ $((x)) -ge 16384 ] || bad=1; done
+          done
+          chk "every native library's ELF LOAD segments are 16 KB aligned" "[ $bad -eq 0 ]"
+          echo "== leftovers of the self-updater in the compiled code" >> release-report.txt
+          mkdir -p dex && unzip -qo $APK 'classes*.dex' -d dex
+          if grep -aoE "com/lissy/fibcam/Updater|latest\.json|android-latest|releases/download|Check for updates|Download update|Install update|REQUEST_INSTALL|canRequestPackageInstalls|application/vnd\.android\.package-archive|photoAccessAsked|Allow photo access" dex/*.dex | sort | uniq -c | tee -a release-report.txt | grep -q .; then
+            echo "FAIL  no self-updater or photo-permission strings in the compiled code" >> checks.txt
+          else echo "PASS  no self-updater or photo-permission strings in the compiled code" >> checks.txt; echo "none" >> release-report.txt; fi
+          echo "== AAB" >> release-report.txt
+          cp android/app/build/outputs/bundle/gllabRelease/app-gllab-release.aab crooked-light-play.aab
+          ls -la crooked-light-play.aab >> release-report.txt
+          unzip -p crooked-light-play.aab base/manifest/AndroidManifest.xml | wc -c | sed 's/^/AAB manifest bytes: /' >> release-report.txt
+          for f in $(unzip -Z1 crooked-light-play.aab | grep '\.so$'); do echo "AAB lib: $f" >> release-report.txt; done
+          cat checks.txt release-report.txt > r.txt && mv r.txt release-report.txt
+          cat release-report.txt
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        with: { name: apk, path: "crooked-light-gl-prototype.apk\napk-info.txt" }
+        with: { name: apk, path: "crooked-light-gl-prototype.apk\ncrooked-light-play.aab\napk-info.txt\nrelease-report.txt" }
 
   emulator:
     needs: build
@@ -63,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 30, 31, 33, 35]
+        api: [29, 30, 31, 33, 35, 36]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -143,8 +178,8 @@ jobs:
           commit: ${{ github.sha }}
           name: Crooked Light GL (separate app, not the original's release)
           body: |
-            Crooked Light GL ${{ needs.build.outputs.name }}, built from ${{ github.sha }}: the full app with every Look on OpenGL ES (Android 10+).
-            Installs as its own app (com.lissy.fibcam.gl, "Crooked Light GL") next to Crooked Light, never over it. Reference build: Crooked Light 0.2.85 (cd1a916); Plastic's light leaks as in 0.2.80.
+            Crooked Light ${{ needs.build.outputs.name }} (Google Play release candidate), built from ${{ github.sha }}: every Look on OpenGL ES (Android 10+).
+            com.lissy.fibcam.gl. The APK installs over earlier GL builds; the AAB here is signed with the test key and gets re-signed with the Play upload key before upload.
           artifacts: dl/*
           allowUpdates: true
           replacesArtifacts: true

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Crooked Light GL: a separate app next to Crooked Light, never replacing it -->
-    <string name="app_name">Crooked Light GL</string>
+    <string name="app_name">Crooked Light</string>
 </resources>
