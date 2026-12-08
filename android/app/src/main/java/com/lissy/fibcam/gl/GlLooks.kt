@@ -139,7 +139,10 @@ class GlLooks {
             GLES30.glUniform1i(loc(p, "cam"), 0)
             GLES30.glUniformMatrix4fv(loc(p, "xf"), 1, false, xf, 0)
             u2(p, "outSize", dst.w.toFloat(), dst.h.toFloat())
-            if (ghostTex != 0) bind(p, "ghost", 1, ghostTex)
+            // ghost always points at unit 1, even with no first exposure: left at its default (unit 0) it would share
+            // the camera's unit with a different sampler type, which GLES 3 forbids. Strict drivers (e.g. Mali) then
+            // refuse the draw and the viewfinder stays black.
+            if (ghostTex != 0) bind(p, "ghost", 1, ghostTex) else GLES30.glUniform1i(loc(p, "ghost"), 1)
             GLES30.glUniform1i(loc(p, "ghostOn"), if (ghostTex != 0) 1 else 0)
             GLES30.glUniform4f(loc(p, "ghostXf"), gxf[0], gxf[1], gxf[2], gxf[3])
             GLES30.glUniform1i(loc(p, "blend"), blend)
