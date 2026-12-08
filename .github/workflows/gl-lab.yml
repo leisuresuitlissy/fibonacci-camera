@@ -17,6 +17,10 @@ on:
         description: 'Only render lab cases whose name starts with this (e.g. TILT_SHIFT__); empty = all'
         type: string
         default: ''
+      first_launch_only:
+        description: 'Only the Play first-launch check (AAB split install, camera prompt answered Allow), old vs new bundle'
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -98,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 30, 31, 33, 35, 36]
+        api: ${{ fromJSON(inputs.first_launch_only && '[30, 31, 33, 35, 36]' || '[29, 30, 31, 33, 35, 36]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -111,6 +115,9 @@ jobs:
           python3 .github/gllab/fixtures.py lab
           curl -fsSL --max-time 120 -o original.apk "https://github.com/${{ github.repository }}/releases/download/android-latest/fibonacci-camera.apk" || rm -f original.apk
           curl -fsSL --max-time 120 -o previous-gl.apk "https://github.com/${{ github.repository }}/releases/download/gl-prototype/crooked-light-gl-prototype.apk" || rm -f previous-gl.apk
+          # the Play first-launch check: bundletool (as Play builds split APKs from the AAB) and the previous Play bundle
+          curl -fsSL --max-time 120 -o bundletool.jar "https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar" || rm -f bundletool.jar
+          curl -fsSL --max-time 120 -o previous-play.aab "https://github.com/${{ github.repository }}/releases/download/gl-prototype/crooked-light-play.aab" || rm -f previous-play.aab
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -128,7 +135,7 @@ jobs:
           ram-size: 4096M
           heap-size: 576M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          script: bash .github/gllab/run.sh crooked-light-gl-prototype.apk lab out original.apk previous-gl.apk
+          script: bash .github/gllab/emulator.sh "${{ inputs.first_launch_only }}"
       - name: Compare the renderers
         if: always()
         run: |

@@ -160,8 +160,11 @@ class GlPreview(private val onError: (String) -> Unit, private val onLookError: 
     private fun draw(redraw: Boolean) {
         val lk = looks ?: return
         val st = input ?: return
-        val out = output ?: return
-        if (window == EGL14.EGL_NO_SURFACE || outW <= 0 || outH <= 0) { if (!redraw) runCatching { EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context); st.updateTexImage() }; return }
+        val out = output
+        // No screen surface yet (PreviewView hands it over after the camera has started) or not any more: the camera
+        // frame is still taken off the input and dropped. Leaving it there fills the camera's few buffers, the camera
+        // stops sending preview frames, and the viewfinder stays black even once the screen surface arrives.
+        if (out == null || window == EGL14.EGL_NO_SURFACE || outW <= 0 || outH <= 0) { if (!redraw) runCatching { EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context); st.updateTexImage() }; return }
         try {
             check(EGL14.eglMakeCurrent(display, window, window, context)) { "eglMakeCurrent window" }
             if (!redraw) { st.updateTexImage(); lastFrameNs = st.timestamp }
