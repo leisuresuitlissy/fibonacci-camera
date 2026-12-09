@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crooked Light launcher icon (Lissy's final Play icon, 9 Dec 2026): four gold corner brackets and a dot, tilted
+     12 degrees anticlockwise. Drawn in the 512 px artwork's own units, centred in a 768-unit (108dp) adaptive
+     canvas, so the artwork's full square is the 72dp visible area; every gold mark stays inside the 66dp safe circle.
+     Also the themed-icon (monochrome) silhouette. No rounded corners or padding: the launcher's mask does that. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="768" android:viewportHeight="768">
+    <group android:translateX="128" android:translateY="128">
+        <group android:pivotX="256" android:pivotY="256" android:rotation="-12">
+            <path android:pathData="M192.75,103.75 H104 V192.75 M316.5,103.75 H405.5 V192.75 M104,316.5 V404.75 H192.75 M405.5,316.5 V404.75 H316.5"
+                android:strokeColor="#E8B34F" android:strokeWidth="22" android:strokeLineCap="round"
+                android:strokeLineJoin="round" android:fillColor="#00000000" />
+            <path android:pathData="M284.05,191.25 a32.5,32.5 0 1,0 65,0 a32.5,32.5 0 1,0 -65,0" android:fillColor="#E8B34F" />
+        </group>
+    </group>
+</vector>

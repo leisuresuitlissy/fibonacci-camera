@@ -14,4 +14,12 @@ if [ -f bundletool.jar ]; then
 else
   echo "FAIL  first-launch check: bundletool could not be downloaded" >> out/summary.txt
 fi
+# the launcher icon as the release installs it (the new bundle stays installed after the first-launch check):
+# home screen, then the all-apps list
+mkdir -p out/icon
+adb shell input keyevent KEYCODE_HOME; sleep 3
+adb exec-out screencap -p > out/icon/home.png
+adb shell input swipe 540 1800 540 300 400; sleep 3
+adb exec-out screencap -p > out/icon/all-apps.png
+adb shell input keyevent KEYCODE_HOME
 exit 0
