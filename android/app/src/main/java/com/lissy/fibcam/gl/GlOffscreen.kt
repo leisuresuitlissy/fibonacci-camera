@@ -62,7 +62,7 @@ object GlOffscreen {
         }
         val fr = fr0?.let { f -> FloatArray(4) { f[it] * k } }
         val w = src.width; val h = src.height
-        val input = lk.target("photo", w, h, mips = mode == ArtMode.TILT_SHIFT)
+        val input = lk.target("photo", w, h, mips = GlTune.needsMips(mode))
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input.tex)
         GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, if (src.config == Bitmap.Config.ARGB_8888) src else src.copy(Bitmap.Config.ARGB_8888, false))
         val out = lk.render(mode, raw, seed, m, input, fr)

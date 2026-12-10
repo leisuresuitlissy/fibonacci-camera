@@ -212,13 +212,17 @@ object Focus {
     fun tiltBand(v: FloatArray, aspect: Float): FocusMask {
         val a = (v[3] - 0.5f) * HALF_PI
         val d = v[1] - 0.5f
-        // Width: half-width 0.02 to 0.24 frame heights (eases in), so even the widest band leaves blurred room
-        return FocusMask(3, 0.5f - kotlin.math.sin(a) * d / aspect, 0.5f + kotlin.math.cos(a) * d, a, 0.02f + 0.22f * Math.pow(v[2].toDouble(), 0.75).toFloat(), v[4], v.getOrElse(7) { 0f })
+        // Width: half-width 0.02 to 0.24 frame heights (eases in), so even the widest band leaves blurred room.
+        // GL (Lissy 10 Dec): 0.004 to 0.214, a much thinner slice at the low end and by default (GlTune).
+        val half = if (Art.gl) com.lissy.fibcam.gl.GlTune.tiltHalfWidth(v[2]) else 0.02f + 0.22f * Math.pow(v[2].toDouble(), 0.75).toFloat()
+        return FocusMask(3, 0.5f - kotlin.math.sin(a) * d / aspect, 0.5f + kotlin.math.cos(a) * d, a, half, v[4], v.getOrElse(7) { 0f })
     }
 
     /** The mask's fade length in frame heights, as the shaders work it out (bandFeather / maskSoft). */
     fun featherLen(m: FocusMask, aspect: Float): Float {
         if (m.type != 3) return 0.03f + m.feather * 0.55f
+        // GL (Lissy 10 Dec): a fixed share of the short side, whatever Width and Focus are (GlTune)
+        if (Art.gl) return com.lissy.fibcam.gl.GlTune.tiltFeatherShort(m.feather) * minOf(aspect, 1f)
         val nx = -kotlin.math.sin(m.angle); val ny = kotlin.math.cos(m.angle)
         val cx = (m.cx - 0.5f) * aspect; val cy = m.cy - 0.5f
         var far = 0f

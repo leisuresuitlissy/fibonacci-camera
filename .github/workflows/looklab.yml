@@ -4,7 +4,7 @@ name: Look lab
 on:
   push:
     # the Crooked Light GL branch has its own workflow (gl-lab.yml) and must never publish here
-    branches-ignore: ['gl-looks-prototype']
+    branches-ignore: ['gl-looks-prototype', 'gl-qa']
     paths: ['.github/looklab/**', '.github/workflows/looklab.yml', 'android/app/src/main/java/com/lissy/fibcam/ArtShaders.kt', 'android/app/src/main/java/com/lissy/fibcam/Art.kt']
   workflow_dispatch:
 permissions:

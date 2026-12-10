@@ -69,7 +69,11 @@ class GlLooks {
             ArtMode.TILT_SHIFT -> tilt(raw, seed, m, src, f)
             else -> {
                 val out = target("out", w, h)
-                pass(program(mode.name, GlslPort.fragment(Art.lookSource(mode))), out) { p ->
+                if (GlTune.needsMips(mode)) {   // Dream Lens reads wide, smooth glows from the mip levels
+                    check(src.mips) { "${mode.name} needs a mip-mapped source" }
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, src.tex); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+                }
+                pass(program(mode.name, GlslPort.fragment(GlTune.look(mode, Art.lookSource(mode)))), out) { p ->
                     lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex)
                 }
                 out
@@ -82,7 +86,7 @@ class GlLooks {
         val w = src.w; val h = src.h
         // TiltFx.effect: the radius is a share of the frame's short side
         val r = radius(Art.eff(mode, raw), min(f[2], f[3]))
-        val grade = program("TILT_GRADE_GL", GlslPort.fragment(miniatureGrade(ArtShaders.TILT_GRADE)))
+        val grade = program("TILT_GRADE_GL", GlslPort.fragment(miniatureGrade(GlTune.tilt(ArtShaders.TILT_GRADE))))
         val out = target("out", w, h)
         if (r < 1f) {   // TiltFx: no blur, just the grade
             pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex) }
@@ -93,8 +97,13 @@ class GlLooks {
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         val gauss = program("GAUSS", GlslPort.GAUSS)
         val maxLod = floor(ln(max(w, h).toDouble()) / ln(2.0)).toInt()
-        val levels = floatArrayOf(0.0625f, 0.125f, 0.25f, 0.5f, 1f).mapIndexed { i, k ->
-            val sigma = 0.57735f * r * k + 0.5f
+        // Blur levels s0 × 2^k up to the full blur sMax (HWUI's radius-to-sigma rule), the first under a pixel, so
+        // TILT_COMPOSE can give every pixel its own blur size by reading between the two nearest levels.
+        val sMax = 0.57735f * r + 0.5f
+        val n = (ceil(ln(sMax / 0.75) / ln(2.0)).toInt() + 1).coerceIn(2, 8)
+        val s0 = sMax / (1 shl (n - 1))
+        val levels = List(n) { i ->
+            val sigma = s0 * (1 shl i)
             // work on a copy 2^lod smaller, keeping at least 2.5 px of sigma there
             val lod = max(0, min(maxLod - 2, floor(ln(sigma / 2.5) / ln(2.0)).toInt()))
             val lw = max(1, w shr lod); val lh = max(1, h shr lod)
@@ -114,7 +123,8 @@ class GlLooks {
         val comp = target("comp", w, h)
         pass(program("TILT_COMPOSE", GlslPort.TILT_COMPOSE), comp) { p ->
             lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex)
-            levels.forEachIndexed { i, t -> bind(p, "b$i", i + 1, t.tex) }
+            for (i in 0 until 8) bind(p, "b$i", i + 1, levels[min(i, n - 1)].tex)
+            GLES30.glUniform1i(loc(p, "nLv"), n); u1(p, "s0", s0); u1(p, "sMax", sMax)
         }
         pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, comp.tex) }
         return out

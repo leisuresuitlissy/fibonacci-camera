@@ -67,6 +67,18 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("shared")
         }
+        // Crooked Light QA (Lissy 10 Dec): the release build under its own id and name ("Crooked Light QA",
+        // com.lissy.fibcam.gl.qa), so a sideloaded test copy sits next to the Google Play app instead of replacing it.
+        // Its shots go to their own folder. Sideload only: never bundled for Play.
+        create("qa") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa.$runNumber"
+            matchingFallbacks += "release"
+            buildConfigField("String", "PHOTO_DIR", "\"Pictures/Crooked Light QA\"")
+            buildConfigField("String", "LEGACY_PHOTO_DIR", "\"Pictures/Crooked Light QA\"")
+            buildConfigField("String", "LEGACY_PHOTO_DIR2", "\"Pictures/Crooked Light QA\"")
+        }
     }
 
     compileOptions {

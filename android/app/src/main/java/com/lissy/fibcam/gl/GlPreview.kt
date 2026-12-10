@@ -176,7 +176,7 @@ class GlPreview(private val onError: (String) -> Unit, private val onLookError: 
             val k = minOf(1f, 1440f / maxOf(outW, outH))
             val fw = if (p.frameW > 0 && p.frameH > 0) p.frameW else maxOf(1, (outW * k).toInt())
             val fh = if (p.frameW > 0 && p.frameH > 0) p.frameH else maxOf(1, (outH * k).toInt())
-            val cam = lk.target("cam", fw, fh, mips = p.mode == ArtMode.TILT_SHIFT)
+            val cam = lk.target("cam", fw, fh, mips = GlTune.needsMips(p.mode))
             val g = p.ghost?.takeIf { !it.isRecycled }
             lk.cameraGhost(oes, xf, cam, if (g != null) ghostTexture(g) else 0, coverXf(g, fw, fh), p.blend, p.strength)
             val res = if (p.mode == ArtMode.OFF || p.mode in brokenLooks) cam else try {

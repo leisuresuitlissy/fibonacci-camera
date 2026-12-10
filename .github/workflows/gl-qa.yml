@@ -1,0 +1,108 @@
+name: Crooked Light QA
+# Branch gl-qa only. Builds Crooked Light QA (com.lissy.fibcam.gl.qa, label "Crooked Light QA"): the Play app's code
+# with the feedback fixes under test, as a sideload APK that installs BESIDE the Google Play copy. No AAB is built
+# here. Checks it on Android 10, 13 and 15 emulators and publishes the APK to its own release tag (gl-qa).
+# Never touches main, android-latest, android-ui-check, gl-prototype or the Play upload key.
+on:
+  push:
+    branches: ['gl-qa']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.meta.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: The shared unit tests
+        working-directory: android
+        run: gradle testDirectReleaseUnitTest --stacktrace
+      - name: Build Crooked Light QA (APK only)
+        working-directory: android
+        run: gradle assembleGllabQa --stacktrace
+      - name: Checks (id, label, signing)
+        id: meta
+        run: |
+          set -e
+          APK=crooked-light-qa.apk
+          cp android/app/build/outputs/apk/gllab/qa/app-gllab-qa.apk $APK
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          ${BT}aapt dump badging $APK | grep -E "^package:|^application-label:|^launchable-activity:|[sS]dkVersion" | tee apk-info.txt
+          ${BT}aapt dump permissions $APK | tee -a apk-info.txt
+          grep -q "name='com.lissy.fibcam.gl.qa'" apk-info.txt
+          grep -q "application-label:'Crooked Light QA'" apk-info.txt
+          ${BT}apksigner verify --print-certs $APK | tee -a apk-info.txt
+          echo "name=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" apk-info.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: "crooked-light-qa.apk\napk-info.txt" }
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 33, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - name: Fixtures
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          mkdir -p lab && python3 .github/glqa/fixtures.py lab
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          ram-size: 4096M
+          heap-size: 576M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: bash .github/glqa/qa.sh crooked-light-qa.apk lab out
+      - name: Numbers and zip
+        if: always()
+        run: |
+          python3 .github/glqa/report.py out || true
+          cd out && zip -qr ../qa-api${{ matrix.api }}.zip . && cd .. && ls -la qa-api${{ matrix.api }}.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out-${{ matrix.api }}
+          path: qa-api${{ matrix.api }}.zip
+
+  publish:
+    needs: [build, emulator]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dl, merge-multiple: true }
+      - run: ls -la dl
+      - uses: ncipollo/release-action@v1
+        with:
+          tag: gl-qa
+          commit: ${{ github.sha }}
+          name: Crooked Light QA (sideload test build, not for Play)
+          body: |
+            Crooked Light QA ${{ needs.build.outputs.name }}, built from ${{ github.sha }}. com.lissy.fibcam.gl.qa: installs next to the Google Play app.
+          artifacts: dl/*
+          allowUpdates: true
+          replacesArtifacts: true
+          removeArtifacts: true
+          prerelease: true
+          makeLatest: false

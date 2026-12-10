@@ -45,40 +45,54 @@ void main() { fragColor = lookMain(gl_FragCoord.xy); }
 """
 
     /**
-     * Tilt Shift's layer blend (TiltFx's five TILT_LAYER passes plus the SRC_OVER chain) as one pass: it reads the
-     * sharp picture and the five blur levels. GL's miniature tuning: the levels are crossfaded so the blur grows
-     * linearly with distance from the band (TiltFx steps through them evenly, which keeps most of the feather sharp).
+     * Tilt Shift's blend, one pass over the sharp picture and up to eight blur levels (b0..b7, sigma s0 × 2^k, the
+     * last = sMax). Lissy's 10 Dec miniature fix: every pixel gets its own blur size, set by its distance from the
+     * sharp band (see [RAMP]), read between the two nearest levels. The earlier version crossfaded the sharp picture
+     * with a heavily blurred copy, so outlines stayed readable through the "blur" and the scene kept its full size.
      */
-    val TILT_COMPOSE: String get() = HEAD + body(ArtShaders.COMMON, needMain = false) + """
-uniform sampler2D b0; uniform sampler2D b1; uniform sampler2D b2; uniform sampler2D b3; uniform sampler2D b4;
+    val TILT_COMPOSE: String get() = HEAD + body(GlTune.tilt(ArtShaders.COMMON), needMain = false) + RAMP + """
+uniform sampler2D b0; uniform sampler2D b1; uniform sampler2D b2; uniform sampler2D b3;
+uniform sampler2D b4; uniform sampler2D b5; uniform sampler2D b6; uniform sampler2D b7;
+uniform int nLv;      // blur levels in use (2..8)
+uniform float s0;     // the first level's sigma, in pixels
+uniform float sMax;   // the full blur's sigma, in pixels (the last level)
 out vec4 fragColor;
-float layerT(vec2 p) {
+float blurSigma(vec2 p) {
+    if (!(inFrame(p) && msk.w > 0.5)) return 0.0;
     vec2 d = (uvOf(p) - msk.xy) * vec2(res.x / res.y, 1.0);
     float u = clamp((abs(dot(d, vec2(-sin(msk.z), cos(msk.z)))) - msz.x) / bandFeather(), 0.0, 1.0);
-    if (!(inFrame(p) && msk.w > 0.5)) return 0.0;
-    // Crooked Light GL's miniature: the blur grows in a straight line with distance from the band, like a real
-    // lens's depth of field, so it starts right at the band's edge. The levels double (1/16 .. 1 of the radius),
-    // so t is the level position whose crossfaded blur equals u of the radius.
-    if (u <= 0.0625) return u / 0.0625;
-    if (u <= 0.125) return 1.0 + (u - 0.0625) / 0.0625;
-    if (u <= 0.25) return 2.0 + (u - 0.125) / 0.125;
-    if (u <= 0.5) return 3.0 + (u - 0.25) / 0.25;
-    return 4.0 + (u - 0.5) / 0.5;
+    return sMax * ramp(u);
 }
-vec4 lyrOf(vec4 c, float t, float i) { return c * (1.0 - clamp(t - i, 0.0, 1.0)); }
-vec4 over(vec4 dst, vec4 src) { return src + dst * (1.0 - src.a); }
+vec4 lv(int i, vec2 uv) {
+    if (i <= 0) return texture(b0, uv);
+    if (i == 1) return texture(b1, uv);
+    if (i == 2) return texture(b2, uv);
+    if (i == 3) return texture(b3, uv);
+    if (i == 4) return texture(b4, uv);
+    if (i == 5) return texture(b5, uv);
+    if (i == 6) return texture(b6, uv);
+    return texture(b7, uv);
+}
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec2 uv = p / content_size;
-    float t = layerT(p);
-    // b0..b4: blur at 1/16, 1/8, 1/4, 1/2 and all of the radius (TiltFx: blur(0.0625) .. blur(1))
-    vec4 comp = over(texture(b4, uv), lyrOf(texture(b3, uv), t, 4.0));
-    comp = over(comp, lyrOf(texture(b2, uv), t, 3.0));
-    comp = over(comp, lyrOf(texture(b1, uv), t, 2.0));
-    comp = over(comp, lyrOf(texture(b0, uv), t, 1.0));
-    comp = over(comp, lyrOf(content_eval(p), t, 0.0));
-    fragColor = comp;
+    vec4 sharp = content_eval(p);
+    float s = blurSigma(p);
+    if (s <= 0.0) { fragColor = sharp; return; }
+    if (s < s0) { fragColor = mix(sharp, texture(b0, uv), s / s0); return; }
+    float l = min(log2(s / s0), float(nLv - 1));
+    int i = int(floor(l));
+    fragColor = i >= nLv - 1 ? lv(nLv - 1, uv) : mix(lv(i, uv), lv(i + 1, uv), l - float(i));
 }
+"""
+
+    /**
+     * How the blur grows across the transition (u: 0 at the sharp band's edge, 1 at the end of Feather) as a share
+     * of the full blur. It starts at once and climbs steeply (a decisive falloff), then eases into the full blur
+     * (smooth, no visible step where the transition ends).
+     */
+    const val RAMP = """
+float ramp(float u) { return 1.0 - pow(1.0 - u, 1.4); }
 """
 
     /**
