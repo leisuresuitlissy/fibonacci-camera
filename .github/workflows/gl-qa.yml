@@ -78,6 +78,7 @@ jobs:
         if: always()
         run: |
           python3 .github/glqa/report.py out || true
+          python3 .github/gllab/tilt_live.py out tiltsaved tilt-default tilt-i84 tilt-width10 tilt-default-land || true
           cd out && zip -qr ../qa-api${{ matrix.api }}.zip . && cd .. && ls -la qa-api${{ matrix.api }}.zip
       - uses: actions/upload-artifact@v4
         if: always()

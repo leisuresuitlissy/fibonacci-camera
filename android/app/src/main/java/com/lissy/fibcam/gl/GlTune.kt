@@ -7,8 +7,9 @@ import com.lissy.fibcam.ArtShaders
  * Crooked Light (GL) feedback fixes, Lissy 10 Dec. Applied on top of the shared Look source, for the GL app only:
  *
  *  - Tilt Shift: a narrower sharp slice, a Feather measured as a fixed share of the picture's short side (so it no
- *    longer depends on Width or Focus) and, in [GlslPort.TILT_COMPOSE], a true per-pixel blur that grows from the
- *    band's edge instead of a crossfade between the sharp picture and a blurred copy (which kept edges readable).
+ *    longer depends on Width or Focus) and a per-pixel blur that grows from the band's edge. Rebuilt 11 Dec against
+ *    the Olympus PEN Diorama look: tone before blur, a steady depth-of-field ramp, a smaller full blur ([tiltSigma]);
+ *    see [GlslPort.TILT_TONE] and [GlslPort.TILT_COMPOSE].
  *  - Dream Lens: Intensity now drives Softness as well as Glow (0 = untreated), and the glow is wide and smooth,
  *    read from the picture's mip levels.
  *  - Grainy Film: Saturation 0 is true black and white at normal intensity: the untreated side of the Intensity
@@ -22,6 +23,18 @@ object GlTune {
 
     /** Tilt Shift's transition length (band edge to full blur) as a share of the short side, from Feather (0..1). */
     fun tiltFeatherShort(f: Float): Float = 0.05f + 0.55f * Math.pow(f.toDouble(), 1.3).toFloat()
+
+    /**
+     * Tilt Shift's full blur (Gaussian sigma, in pixels) on a frame whose short side is [short]: 2.2% of it at the
+     * default Depth and 50% Intensity, scaled by Depth (none at 0, double at 100) and by Intensity (none at 0, full
+     * from 50%, +25% at 100%). From [v], the effective values (Art.eff).
+     */
+    fun tiltSigma(v: FloatArray, short: Float): Float {
+        val a = v[0]
+        val ramp = if (a < 0.5f) a * 2f else 1f + (a - 0.5f) * 0.5f
+        return short * TILT_SIGMA * (v.getOrElse(7) { 0f } / 0.5f) * ramp
+    }
+    const val TILT_SIGMA = 0.022f
 
     private val BAND_FEATHER = Regex("float bandFeather\\(\\) \\{.*?\\n\\}", RegexOption.DOT_MATCHES_ALL)
 

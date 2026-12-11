@@ -10,8 +10,11 @@ T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
 
 out = sys.argv[1]
 names = ["tilt-focus-on-guide-on", "tilt-focus-on-guide-on-triangle", "tilt-angled-offcentre-guide-off"]
+# optional: tilt_live.py <out> <saved subfolder> <shot names...> (the QA build's own shots)
+sub = sys.argv[2] if len(sys.argv) > 2 else "saved"
+if len(sys.argv) > 3: names = sys.argv[3:]
 pairs = []
-for t in sorted(glob.glob(os.path.join(out, "saved", "FIB_*_tilt-shift.jpg"))):
+for t in sorted(glob.glob(os.path.join(out, sub, "FIB_*_tilt-shift.jpg"))):
     o = t.replace("_tilt-shift.jpg", ".jpg")
     if os.path.exists(o): pairs.append((o, t))
 os.makedirs(os.path.join(out, "tilt-live"), exist_ok=True)

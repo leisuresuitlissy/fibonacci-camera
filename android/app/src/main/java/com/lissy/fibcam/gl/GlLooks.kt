@@ -5,7 +5,6 @@ import android.opengl.GLES30
 import android.util.Log
 import com.lissy.fibcam.Art
 import com.lissy.fibcam.ArtMode
-import com.lissy.fibcam.ArtShaders
 import com.lissy.fibcam.FocusMask
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -19,11 +18,9 @@ import kotlin.math.min
  *
  *  - Every Look but Tilt Shift: its AGSL body (Art.lookSource), ported by [GlslPort], in one pass, exactly as the
  *    Android 13+ path runs it as one RuntimeShader. Identical maths.
- *  - Tilt Shift: the same structure as TiltFx (five blur levels, each double the last, sharp picture on top, then
- *    TILT_GRADE), with GL's own miniature tuning (Lissy, 7 Dec): blur that grows linearly from the band's edge,
- *    a 1.5x larger radius and a punchier grade (see TILT_COMPOSE, radius, miniatureGrade). The one part that cannot be shared is the
- *    platform blur (RenderEffect.createBlurEffect, API 31+): here it is a separable Gaussian on a mip-mapped
- *    copy, with HWUI's radius-to-sigma rule (0.57735 × radius + 0.5).
+ *  - Tilt Shift: GL's own miniature (Lissy, 11 Dec: benchmarked against the Olympus PEN Diorama art filter). The
+ *    miniature tone first (TILT_TONE), then blur levels of the toned picture (separable Gaussians on mip-mapped
+ *    copies, each double the last), then every pixel's own blur from its distance to the band (TILT_COMPOSE).
  */
 class GlLooks {
     class Target(val tex: Int, val fbo: Int, val w: Int, val h: Int, val mips: Boolean)
@@ -84,22 +81,31 @@ class GlLooks {
     private fun tilt(raw: FloatArray, seed: Float, m: FocusMask, src: Target, f: FloatArray): Target {
         val mode = ArtMode.TILT_SHIFT
         val w = src.w; val h = src.h
-        // TiltFx.effect: the radius is a share of the frame's short side
-        val r = radius(Art.eff(mode, raw), min(f[2], f[3]))
-        val grade = program("TILT_GRADE_GL", GlslPort.fragment(miniatureGrade(GlTune.tilt(ArtShaders.TILT_GRADE))))
-        val out = target("out", w, h)
-        if (r < 1f) {   // TiltFx: no blur, just the grade
-            pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex) }
-            return out
-        }
+        // 1. the miniature tone, at full size (its detail step reads the source's mip levels), into a mip-mapped copy
+        // the blur levels read from
         check(src.mips) { "Tilt Shift needs a mip-mapped source" }
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, src.tex)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        val toned = target("toned", w, h, mips = true)
+        pass(program("TILT_TONE", GlslPort.TILT_TONE), toned) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex) }
+        val compose = program("TILT_COMPOSE", GlslPort.TILT_COMPOSE)
+        val out = target("out", w, h)
+        // 2. the full blur's sigma: a share of the frame's short side (Depth × Intensity)
+        val sMax = GlTune.tiltSigma(Art.eff(mode, raw), min(f[2], f[3]))
+        if (sMax < 0.5f) {   // no blur to speak of: the tone and the vignette only
+            pass(compose, out) { p ->
+                lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, toned.tex)
+                for (i in 0 until 8) bind(p, "b$i", i + 1, toned.tex)
+                GLES30.glUniform1i(loc(p, "nLv"), 2); u1(p, "s0", 1f); u1(p, "sMax", 0f)
+            }
+            return out
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, toned.tex)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         val gauss = program("GAUSS", GlslPort.GAUSS)
         val maxLod = floor(ln(max(w, h).toDouble()) / ln(2.0)).toInt()
-        // Blur levels s0 × 2^k up to the full blur sMax (HWUI's radius-to-sigma rule), the first under a pixel, so
-        // TILT_COMPOSE can give every pixel its own blur size by reading between the two nearest levels.
-        val sMax = 0.57735f * r + 0.5f
+        // 3. blur levels s0 × 2^k up to sMax, the first under a pixel, so TILT_COMPOSE can give every pixel its own
+        // blur size by reading between the two nearest levels
         val n = (ceil(ln(sMax / 0.75) / ln(2.0)).toInt() + 1).coerceIn(2, 8)
         val s0 = sMax / (1 shl (n - 1))
         val levels = List(n) { i ->
@@ -111,7 +117,7 @@ class GlLooks {
             val taps = min(48, ceil(3f * s).toInt())
             val tmp = target("blurH$i", lw, lh); val dst = target("blur$i", lw, lh)
             pass(gauss, tmp) { p ->
-                bind(p, "src", 0, src.tex); u1(p, "lod", lod.toFloat()); u2(p, "dir", 1f / lw, 0f)
+                bind(p, "src", 0, toned.tex); u1(p, "lod", lod.toFloat()); u2(p, "dir", 1f / lw, 0f)
                 u2(p, "outSize", lw.toFloat(), lh.toFloat()); u1(p, "sigma", s); GLES30.glUniform1i(loc(p, "taps"), taps)
             }
             pass(gauss, dst) { p ->
@@ -120,13 +126,12 @@ class GlLooks {
             }
             dst
         }
-        val comp = target("comp", w, h)
-        pass(program("TILT_COMPOSE", GlslPort.TILT_COMPOSE), comp) { p ->
-            lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, src.tex)
+        // 4. every pixel's own blur from the levels, then the vignette
+        pass(compose, out) { p ->
+            lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, toned.tex)
             for (i in 0 until 8) bind(p, "b$i", i + 1, levels[min(i, n - 1)].tex)
             GLES30.glUniform1i(loc(p, "nLv"), n); u1(p, "s0", s0); u1(p, "sMax", sMax)
         }
-        pass(grade, out) { p -> lookUniforms(p, mode, raw, w, h, seed, m, f); bind(p, "content_tex", 0, comp.tex) }
         return out
     }
 
@@ -218,27 +223,6 @@ class GlLooks {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         }
-
-        /**
-         * TiltFx.radius with GL's miniature tuning: 16.5% of the short side at full Depth (the original: 11%), scaled
-         * by Intensity the same way. Kept here so this path never loads the API 33 TiltFx class on Android 10–12.
-         */
-        fun radius(v: FloatArray, s: Float): Float {
-            val a = v[0]
-            val ramp = if (a < 0.5f) a * 2f else 1f + (a - 0.5f) * 0.5f
-            return s * MINI_RADIUS * v.getOrElse(7) { 0f } * ramp
-        }
-        const val MINI_RADIUS = 0.165f
-
-        /**
-         * Tilt Shift's grade with GL's miniature tuning, on the original's TILT_GRADE source: crisper detail in the
-         * band (0.4 -> 0.6), a stronger S-curve (0.15 -> 0.4) and more colour for muted tones (0.32 -> 0.7), all
-         * still scaled by Intensity. Fails loudly if the original's grade ever changes shape.
-         */
-        fun miniatureGrade(src: String): String = listOf(
-            "c = clamp(c + (c - local) * 0.4 * k * (1.0 - soft), 0.0, 1.0);" to "c = clamp(c + (c - local) * 0.6 * k * (1.0 - soft), 0.0, 1.0);",
-            "return satur(scurve(c, 0.15 * k), 1.0 + 0.32 * k * (1.0 - sat));" to "return satur(scurve(c, 0.4 * k), 1.0 + 0.7 * k * (1.0 - sat));",
-        ).fold(src) { acc, (a, b) -> require(a in acc) { "Tilt grade changed: $a" }; acc.replace(a, b) }
 
         fun link(vs: String, fs: String, name: String): Int {
             fun compile(type: Int, src: String): Int {

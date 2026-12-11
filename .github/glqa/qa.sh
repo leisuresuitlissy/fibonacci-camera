@@ -38,10 +38,12 @@ take() {   # name, fibShot spec, optional "land": hold the phone sideways (accel
   echo "$name: saved ${f:-NOTHING}" >> "$OUT/summary.txt"
 }
 adb shell 'rm -rf "/sdcard/Pictures/Crooked Light QA"' || true
+take tilt-default "look:TILT_SHIFT:0:-:-:THIRDS:0:0:set50"
 take tilt-i84 "look:TILT_SHIFT:0:-:-:THIRDS:0:0:set84"
 take tilt-width10 "look:TILT_SHIFT:2:-:-:THIRDS:0:0:set10"
-take tilt-i84-land "look:TILT_SHIFT:0:-:-:THIRDS:0:0:set84" land
-take tilt-width10-land "look:TILT_SHIFT:2:-:-:THIRDS:0:0:set10" land
+take tilt-default-land "look:TILT_SHIFT:0:-:-:THIRDS:0:0:set50" land
+# every saved Tilt file (original + Look copy) for the viewfinder-vs-saved check (tilt_live.py)
+mkdir -p "$OUT/tiltsaved"; adb pull "/sdcard/Pictures/Crooked Light QA/." "$OUT/tiltsaved/" > /dev/null 2>&1 || true
 take dream-0 "look:DREAM_LENS:0:-:-:THIRDS:0:0:set0"
 take dream-50 "look:DREAM_LENS:0:-:-:THIRDS:0:0:set50"
 take dream-100 "look:DREAM_LENS:0:-:-:THIRDS:0:0:set100"

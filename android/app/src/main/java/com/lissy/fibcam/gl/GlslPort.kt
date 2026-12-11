@@ -45,20 +45,78 @@ void main() { fragColor = lookMain(gl_FragCoord.xy); }
 """
 
     /**
-     * Tilt Shift's blend, one pass over the sharp picture and up to eight blur levels (b0..b7, sigma s0 × 2^k, the
-     * last = sMax). Lissy's 10 Dec miniature fix: every pixel gets its own blur size, set by its distance from the
-     * sharp band (see [RAMP]), read between the two nearest levels. The earlier version crossfaded the sharp picture
-     * with a heavily blurred copy, so outlines stayed readable through the "blur" and the scene kept its full size.
+     * Tilt Shift, rebuilt against the Olympus PEN Diorama look (Lissy, 11 Dec). Two full-size passes around the blur
+     * levels, in the order a camera does it: the miniature tone first, then the blur, so the blurred areas carry the
+     * same rich colour as the sharp slice (see [GlLooks] for the pass order).
+     *
+     * TILT_TONE: crisp fine detail (a brightness-only unsharp mask at two small radii, capped so edges never ring), a
+     * contrast curve with a small lift on brightness, and stronger colour that eases off before any channel clips. All
+     * of it scales with Intensity (none at 0, full at 50%, a little more above), and every radius is a share of the
+     * picture's short side, so the live view and the saved photo get the same look at their own sizes.
      */
-    val TILT_COMPOSE: String get() = HEAD + body(GlTune.tilt(ArtShaders.COMMON), needMain = false) + RAMP + """
+    val TILT_TONE: String get() = HEAD + body(GlTune.tilt(ArtShaders.COMMON), needMain = false) + TONE
+
+    const val TONE = """
+float toneK() { return amt < 0.5 ? amt * 2.0 : 1.0 + (amt - 0.5) * 0.5; }
+// a small, smooth local average: the centre and 8 taps on a ring of radius r, read from a matching mip level
+vec3 localAvg(vec2 p, float r) {
+    float lod = max(0.0, log2(max(r, 1.0) * 0.5));
+    vec3 a = textureLod(content_tex, p / content_size, lod).rgb * 2.0;
+    for (int i = 0; i < 8; i++) {
+        float an = float(i) * 0.7853982;
+        a += textureLod(content_tex, (p + vec2(cos(an), sin(an)) * r) / content_size, lod).rgb;
+    }
+    return a / 10.0;
+}
+out vec4 fragColor;
+void main() {
+    vec2 p = gl_FragCoord.xy;
+    vec4 o = px(p);
+    if (!inFrame(p)) { fragColor = o; return; }
+    float k = toneK();
+    float s = min(res.x, res.y);
+    vec3 c = o.rgb;
+    // crisp detail
+    float y0 = luma(c);
+    float d = (y0 - luma(localAvg(p, s * 0.0015))) * 0.64 + (y0 - luma(localAvg(p, s * 0.005))) * 0.36;
+    c += clamp(d, -0.07, 0.07) * k;
+    // tone: an S-curve and a small lift on brightness, added (not multiplied) so colours keep their strength
+    float y = luma(c);
+    float yc = clamp(y, 0.0, 1.0);
+    float y2 = mix(yc, tcurve(pow(yc, 1.0 - 0.06 * min(k, 1.0)), 1.8), min(k, 1.0));
+    y2 = mix(y2, tcurve(y2, 1.4), max(k - 1.0, 0.0) * 2.0);
+    c += y2 - y;
+    // colour: chroma up; the extra is softly limited by how far each colour can go before a channel clips
+    y = luma(c);
+    vec3 ch = c - y;
+    vec3 lim = vec3(ch.r > 0.0 ? (1.0 - y) / ch.r : (ch.r < 0.0 ? y / -ch.r : 1e3),
+                    ch.g > 0.0 ? (1.0 - y) / ch.g : (ch.g < 0.0 ? y / -ch.g : 1e3),
+                    ch.b > 0.0 ? (1.0 - y) / ch.b : (ch.b < 0.0 ? y / -ch.b : 1e3));
+    float room = max(min(lim.r, min(lim.g, lim.b)) - 1.0, 0.0);
+    float extra = 0.6 * k;
+    extra = extra <= 0.0 ? 0.0 : pow(pow(extra, -4.0) + pow(max(room, 1e-4), -4.0), -0.25);
+    fragColor = vec4(clamp(y + ch * (1.0 + extra), 0.0, 1.0), o.a);
+}
+"""
+
+    /**
+     * TILT_COMPOSE, over the toned picture and up to eight blur levels of it (b0..b7, sigma s0 × 2^k, the last =
+     * sMax): a depth of field like a lens focused on a tilted plane. Nothing is blurred inside the band; outside it the
+     * blur grows steadily with distance (see [RAMP]), from zero at the band's edge (so there is no visible line) to the
+     * full blur at the end of Feather. Each pixel reads between the two nearest levels, blended by variance so the
+     * blur size is right between levels too. Then the shared vignette.
+     */
+    val TILT_COMPOSE: String get() = HEAD + body(GlTune.tilt(ArtShaders.COMMON), needMain = false) + RAMP + COMPOSE
+
+    const val COMPOSE = """
 uniform sampler2D b0; uniform sampler2D b1; uniform sampler2D b2; uniform sampler2D b3;
 uniform sampler2D b4; uniform sampler2D b5; uniform sampler2D b6; uniform sampler2D b7;
 uniform int nLv;      // blur levels in use (2..8)
 uniform float s0;     // the first level's sigma, in pixels
-uniform float sMax;   // the full blur's sigma, in pixels (the last level)
+uniform float sMax;   // the full blur's sigma, in pixels (the last level); 0 = no blur
 out vec4 fragColor;
 float blurSigma(vec2 p) {
-    if (!(inFrame(p) && msk.w > 0.5)) return 0.0;
+    if (!(inFrame(p) && msk.w > 0.5) || sMax <= 0.0) return 0.0;
     vec2 d = (uvOf(p) - msk.xy) * vec2(res.x / res.y, 1.0);
     float u = clamp((abs(dot(d, vec2(-sin(msk.z), cos(msk.z)))) - msz.x) / bandFeather(), 0.0, 1.0);
     return sMax * ramp(u);
@@ -76,23 +134,32 @@ vec4 lv(int i, vec2 uv) {
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec2 uv = p / content_size;
-    vec4 sharp = content_eval(p);
+    vec4 c = content_eval(p);
+    if (!inFrame(p)) { fragColor = c; return; }
     float s = blurSigma(p);
-    if (s <= 0.0) { fragColor = sharp; return; }
-    if (s < s0) { fragColor = mix(sharp, texture(b0, uv), s / s0); return; }
-    float l = min(log2(s / s0), float(nLv - 1));
-    int i = int(floor(l));
-    fragColor = i >= nLv - 1 ? lv(nLv - 1, uv) : mix(lv(i, uv), lv(i + 1, uv), l - float(i));
+    if (s > 0.0) {
+        if (s < s0) c = mix(c, texture(b0, uv), s * s / (s0 * s0));
+        else {
+            float l = min(log2(s / s0), float(nLv - 1));
+            int i = int(floor(l));
+            if (i >= nLv - 1) c = lv(nLv - 1, uv);
+            else {
+                float si = s0 * exp2(float(i));
+                c = mix(lv(i, uv), lv(i + 1, uv), clamp((s * s - si * si) / (3.0 * si * si), 0.0, 1.0));
+            }
+        }
+    }
+    fragColor = vignette(p, c);
 }
 """
 
     /**
      * How the blur grows across the transition (u: 0 at the sharp band's edge, 1 at the end of Feather) as a share
-     * of the full blur. It starts at once and climbs steeply (a decisive falloff), then eases into the full blur
-     * (smooth, no visible step where the transition ends).
+     * of the full blur: close to a straight line, the way defocus grows away from a lens's plane of focus, starting
+     * gently enough that the band has no visible edge.
      */
     const val RAMP = """
-float ramp(float u) { return 1.0 - pow(1.0 - u, 1.4); }
+float ramp(float u) { return pow(u, 1.25); }
 """
 
     /**
