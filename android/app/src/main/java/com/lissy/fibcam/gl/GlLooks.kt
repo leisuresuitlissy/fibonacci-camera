@@ -110,8 +110,8 @@ class GlLooks {
         val s0 = sMax / (1 shl (n - 1))
         val levels = List(n) { i ->
             val sigma = s0 * (1 shl i)
-            // work on a copy 2^lod smaller, keeping at least 2.5 px of sigma there
-            val lod = max(0, min(maxLod - 2, floor(ln(sigma / 2.5) / ln(2.0)).toInt()))
+            // work on a copy 2^lod smaller, keeping at least 2 px of sigma there
+            val lod = max(0, min(maxLod - 2, floor(ln(sigma / 2.0) / ln(2.0)).toInt()))
             val lw = max(1, w shr lod); val lh = max(1, h shr lod)
             val s = sigma / (1 shl lod)
             val taps = min(48, ceil(3f * s).toInt())
