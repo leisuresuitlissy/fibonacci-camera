@@ -51,16 +51,47 @@ object GlTune {
     fun look(mode: ArtMode, src: String): String = when (mode) {
         ArtMode.DREAM_LENS -> dream(src)
         ArtMode.GRAINY_FILM -> swap(src, GRAINY_OLD, GRAINY_NEW)
+        ArtMode.HOLGA -> plastic(src)
         else -> src
     }
 
     /** Looks whose GL source reads the picture's mip levels (the input texture must be mip-mapped). */
-    fun needsMips(mode: ArtMode) = mode == ArtMode.TILT_SHIFT || mode == ArtMode.DREAM_LENS
+    fun needsMips(mode: ArtMode) = mode == ArtMode.TILT_SHIFT || mode == ArtMode.DREAM_LENS || mode == ArtMode.HOLGA
 
     private fun swap(src: String, a: String, b: String): String {
         require(a in src) { "Look source changed: $a" }
         return src.replace(a, b)
     }
+
+    /**
+     * Plastic (Lissy 19 Dec, texture review): the lens softness and Depth blur used a 25-tap disc with a random turn per
+     * pixel, read from the full-size picture. At the edges the radius reaches ~16 px on a full-size photo, far wider than
+     * the taps are apart, so fine texture (grass, leaves) came through as mottled, painterly blotches instead of an even
+     * optical blur. GL reads the same disc from a mip level matched to the radius ([MIP_DISC], as Dream Lens does):
+     * same size and shape of blur, smooth. Where the picture is sharp (radius under 0.6 px) nothing changes.
+     */
+    private fun plastic(src: String): String {
+        var s = swap(src, PLASTIC_BLUR_OLD, PLASTIC_BLUR_NEW)
+        s = swap(s, PLASTIC_FRINGE_OLD, PLASTIC_FRINGE_NEW)
+        s = swap(s, PLASTIC_MIX_OLD, PLASTIC_MIX_NEW)
+        val main = "half4 main(float2 p) {"
+        require(s.indexOf(main) == s.lastIndexOf(main)) { "Plastic: more than one main" }
+        return swap(s, main, MIP_DISC + main)
+    }
+
+    private const val PLASTIC_BLUR_OLD = """    float3 c = rr < 0.6 ? o.rgb : blurAt(p, rr);"""
+    private const val PLASTIC_BLUR_NEW = """    float3 c = rr < 0.6 ? o.rgb : mipDisc(p, rr, 0.0);"""
+    private const val PLASTIC_FRINGE_OLD = """        c.r = mix(c.r, blurAt(p + cd * ca, rr).r, 0.5);
+        c.b = mix(c.b, blurAt(p - cd * ca, rr).b, 0.5);"""
+    private const val PLASTIC_FRINGE_NEW = """        c.r = mix(c.r, mipDisc(p + cd * ca, rr, 0.0).r, 0.5);
+        c.b = mix(c.b, mipDisc(p - cd * ca, rr, 0.0).b, 0.5);"""
+
+    // The Intensity blend's untreated side was the original, sharp picture: at the default 50% about a third of the
+    // full-size, camera-sharpened detail came back over the softened, graded picture, so the soft edges kept crisp,
+    // etched texture under a haze. The untreated side is now the same softened picture (lens softness, Depth and
+    // fringing, before the grade), reached by 25% Intensity, so 0 is still the untouched photo.
+    private const val PLASTIC_MIX_OLD = """    float4 res4 = vignette(p, float4(mix(o.rgb, fx, a), o.a));"""
+    private const val PLASTIC_MIX_NEW = """    float4 res4 = vignette(p, float4(mix(mix(o.rgb, c0, min(1.0, a * 4.0)), fx, a), o.a));"""
 
     private const val GRAINY_OLD = "    return half4(vignette(p, float4(mix(o.rgb, film, pow(a, 0.7)), o.a)));"
     private const val GRAINY_NEW = """    // GL fix: the untreated side of the blend carries the same saturation, so at Saturation 0 nothing of the
