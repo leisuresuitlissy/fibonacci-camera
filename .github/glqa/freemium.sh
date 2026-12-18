@@ -15,6 +15,8 @@ center() {  # attribute value -> "x y" of the first node with that content-desc 
   set -- $b; [ $# -ge 4 ] && echo "$(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"
 }
 tap() { dump; local c; c=$(center "$1"); if [ -n "$c" ]; then adb shell input tap $c; return 0; fi; echo "no node for: $1" >> "$R"; return 1; }
+rowswipe() {  # swipe the visible picker row (Looks or guides) one screen to the left
+  dump; local c; c=$(center "$1"); [ -n "$c" ] || return 1; set -- $c; adb shell input swipe 950 $2 150 $2 400; sleep 1; }
 shot() { adb exec-out screencap -p > "$F/$1.png"; }
 log() { adb logcat -d -s CLPRO:* CLGL:* AndroidRuntime:E > "$F/$1-log.txt" 2>/dev/null; }
 start() { adb shell am force-stop $PKG; adb logcat -c; adb shell am start -W -n $ACT "$@" > /dev/null; sleep 10; }
@@ -24,9 +26,19 @@ start -e fibEntitlement FREE -e fibShot "look:HOLGA:0"
 dump; shot 01-free-looks
 has 'content-desc="Tilt shift look, Pro feature"' && has 'content-desc="Plastic look"' && ! has 'content-desc="Plastic look, Pro feature"' \
   && res PASS "Free: Pro Looks carry the Pro label, free Looks don't" || res FAIL "Free: tile labels"
-ORDER=$(grep -o 'content-desc="[^"]* look[^"]*"' "$F/ui.txt" | sed 's/content-desc="//; s/ look.*//' | tr '\n' '|')
+ORDER=""
+for k in 1 2 3 4 5 6; do
+  for n in $(grep -o 'content-desc="[^"]* look[^"]*"' "$F/ui.txt" | sed 's/content-desc="//; s/ look.*//; s/ /_/g'); do
+    case "|$ORDER" in *"|$n|"*) ;; *) ORDER="$ORDER$n|";; esac
+  done
+  rowswipe ' look' || break; dump
+done
 echo "carousel order seen: $ORDER" >> "$R"
-case "$ORDER" in "Original|Plastic|Grainy film|Tilt shift|Dream lens|"*) res PASS "Look order starts Original, Plastic, Grainy film, Tilt shift, Dream lens";; *) res FAIL "Look order";; esac
+[ "$ORDER" = "Original|Plastic|Grainy_film|Tilt_shift|Dream_lens|Pinhole|Cross_process|Cyanotype|Kino|Infrared|Expired|Redscale|Instant|Solarised|Bleach_bypass|" ] \
+  && res PASS "Look order exactly as specified (all 15)" || res FAIL "Look order"
+start -e fibShot "look:HOLGA:0"; dump
+FIRST=$(grep -o 'content-desc="[^"]* look[^"]*"' "$F/ui.txt" | sed 's/content-desc="//; s/ look.*//' | tr '\n' '|'); echo "first screen: $FIRST" >> "$R"
+case "$FIRST" in *"Tilt shift"*) res PASS "Tilt shift visible without scrolling (1080x2400, 420dpi)";; *) res FAIL "Tilt shift not in the first screen";; esac
 PROS=$(grep -c 'look, Pro feature"' "$F/ui.txt"); echo "Pro look tiles visible in first screen: $PROS" >> "$R"
 
 # 2 Pro Look while Free: live preview + sheet, then Back restores Plastic
@@ -42,7 +54,7 @@ grep -q "SHEET closed unlocked=false look=HOLGA" "$F/03-log.txt" && ! has 'text=
 for n in "Pinhole" "Cross process" "Kino" "Infrared" "Expired" "Redscale" "Instant" "Solarised" "Bleach bypass"; do
   start -e fibShot "look:HOLGA:0"
   # scroll the carousel until the tile is on screen
-  for k in 1 2 3 4; do dump; has "content-desc=\"$n look, Pro feature\"" && break; adb shell input swipe 900 1820 200 1820 300; sleep 1; done
+  for k in 1 2 3 4 5; do dump; has "content-desc=\"$n look, Pro feature\"" && break; rowswipe ' look'; done
   if tap "content-desc=\"$n look, Pro feature\""; then sleep 4; dump; shot "04-$(echo $n | tr ' ' '_')"
     has "text=\"Unlock $n\"" && res PASS "$n: sheet 'Unlock $n'" || res FAIL "$n heading"
   else res SKIP "$n tile not reached on screen"; fi
@@ -62,8 +74,11 @@ tap 'content-desc="Tilt shift look, Pro feature"'; sleep 4; dump; c=$(center 'te
 if [ -n "$c" ]; then set -- $c; adb shell input swipe $1 $2 $1 $(( $2 + 900 )) 250; sleep 3; dump; ! has 'text="Unlock Tilt shift"' && res PASS "swipe down closes the sheet" || res FAIL "swipe down"; fi
 
 # 5 Pro guide while Free
-start -e fibShot "compose:THIRDS"; dump; shot 07-free-guides
-has 'content-desc="Triangle guide, Pro feature"' && has 'content-desc="Dynamic guide, Pro feature"' && has 'content-desc="Thirds guide"' && res PASS "Triangle and Dynamic marked Pro; Thirds free" || res FAIL "guide tiles"
+start -e fibShot "compose:THIRDS"; dump; shot 07-free-guides; G=$(cat "$F/ui.txt"); rowswipe ' guide'; dump; G="$G$(cat "$F/ui.txt")"
+echo "$G" | grep -qF 'content-desc="Triangle guide, Pro feature"' && echo "$G" | grep -qF 'content-desc="Dynamic guide, Pro feature"' && echo "$G" | grep -qF 'content-desc="Thirds guide"' \
+  && echo "$G" | grep -qF 'content-desc="Centre guide"' && echo "$G" | grep -qF 'content-desc="Crop guide"' && echo "$G" | grep -qF 'content-desc="Diagonals guide"' \
+  && res PASS "Triangle and Dynamic marked Pro; Off/Thirds/Grid/Spiral/Diagonals/Centre/Crop free" || res FAIL "guide tiles"
+start -e fibShot "compose:THIRDS"; for k in 1 2; do dump; has 'content-desc="Triangle guide, Pro feature"' && break; rowswipe ' guide'; done
 adb logcat -c; tap 'content-desc="Triangle guide, Pro feature"'; sleep 4; dump; shot 08-triangle-preview-sheet
 has 'text="Unlock Triangle"' && res PASS "Triangle: 'Unlock Triangle'" || res FAIL "Triangle heading"
 adb shell input keyevent KEYCODE_BACK; sleep 3; log 08; grep -q "unlocked=false look=OFF guide=THIRDS" "$F/08-log.txt" && res PASS "Back: Thirds still the guide" || res FAIL "guide restore"
@@ -88,7 +103,7 @@ tap 'text="Go Pro · A$14.99/year"'; sleep 3; tap 'text="Simulate successful pur
 grep -q "ENTITLEMENT PRO" "$F/13-log.txt" && grep -q "LOOK TILT_SHIFT chosen" "$F/13-log.txt" && res PASS "Success: Pro, Tilt shift selected" || res FAIL "success"
 has 'look, Pro feature' && res FAIL "crowns still showing after purchase" || res PASS "no Pro labels after purchase"
 # 8 hidden QA panel, live: Pro (Tilt shift on) -> Simulate Free user -> back to Plastic (the last free Look) at once
-qa_panel() { tap 'content-desc="Settings"'; sleep 2; tap 'text="About Crooked Light"'; sleep 2; dump
+qa_panel() { tap 'content-desc="Settings"'; sleep 2; adb shell input swipe 540 1900 540 500 400; sleep 1; tap 'text="About Crooked Light"'; sleep 2; dump
   c=$(center 'text="Version '); [ -n "$c" ] || return 1
   for k in 1 2 3 4 5 6 7; do adb shell input tap $c; done; sleep 2; dump; has 'text="Test access"'; }
 adb logcat -c
