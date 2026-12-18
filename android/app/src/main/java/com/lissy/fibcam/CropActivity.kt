@@ -137,6 +137,7 @@ class CropActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         T.init(this)
+        Pro.init(this)
         val u = intent.data ?: intent.getStringExtra("editFile")?.let { Uri.fromFile(java.io.File(it)) }   // editFile: CI only
         if (u == null) { finish(); return }
         src = u
@@ -148,6 +149,7 @@ class CropActivity : ComponentActivity() {
             android.util.Log.i("fibParity", "done ${d?.path}")
         }.start()
         setContentView(buildUi())
+        syncPro(); Pro.source.addListener(proChanged)
         // Back steps out one level at a time: Crop → off; a Look's setting → its first; then the camera
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -165,11 +167,13 @@ class CropActivity : ComponentActivity() {
                 if (b == null) { note("That photo couldn’t be opened."); return@runOnUiThread }
                 crop.bmp = b
                 portrait = b.height >= b.width
-                Recipe.decode(prefs.getString("art:$src", null))?.let { if (Art.supported) { recipe = it; recipeRestored = true } }
+                // Free: a Pro Look this photo was last edited with isn't reapplied (the photo itself is untouched)
+                Recipe.decode(prefs.getString("art:$src", null))?.let { if (Art.supported && !Pro.locked(it.mode)) { recipe = it; recipeRestored = true } }
                 if (recipe.mode != ArtMode.OFF) lookValues[recipe.mode] = recipe.values
                 crop.recipe = recipe
                 crop.post {
                     if (!restore()) applyRatio(reset = true)
+                    if (Pro.locked(crop.guide)) { crop.guide = Guide.OFF; crop.anchor = 0 }   // Free: no Pro guide carried in
                     // CI hook (MainActivity › openEditTest): a ratio and straightening, a look, a tab, and optionally a save
                     if (intent.hasExtra("editFile")) {
                         intent.getStringExtra("editRatio")?.let { r -> if (r != "-") { ratio = r.replace('x', ':'); applyRatio(reset = true) } }
@@ -189,7 +193,7 @@ class CropActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() { super.onDestroy(); io.shutdown() }
+    override fun onDestroy() { super.onDestroy(); Pro.source.removeListener(proChanged); proSheet?.dismiss(); io.shutdown() }
 
     // ------------------------------------------------------------- UI (the camera's components and tokens)
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -297,7 +301,7 @@ class CropActivity : ComponentActivity() {
         val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dpi(16f), 0, dpi(16f), 0) }
         Catalog.guides.forEachIndexed { i, (g, name, res) ->
             val tile = TileView(this, bmp(res), 60f, 50f, RectF(0f, 0f, 60f, 50f), 4f, T.GRAPHITE, name, 11f, crop = false).apply {
-                contentDescription = "$name guide"; setOnClickListener { if (crop.guide != g) { crop.guide = g; crop.anchor = prefs.getInt("anchor:${g.name}", 0); onGuideChanged() } }
+                contentDescription = "$name guide"; setOnClickListener { if (Pro.locked(g)) openPro(Pro.guideFeature(g), this) else chooseGuide(g) }
             }
             composeTiles[g] = tile
             cRow.addView(tile, LinearLayout.LayoutParams(wrap, wrap).apply { if (i > 0) leftMargin = dpi(8f) })
@@ -308,7 +312,7 @@ class CropActivity : ComponentActivity() {
         val lRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dpi(16f), 0, dpi(16f), 0) }
         Catalog.looks.forEachIndexed { i, (m, name, res) ->
             val tile = TileView(this, bmp(res), 60f, 50f, RectF(0f, 0f, 60f, 50f), 8f, null, name, 11f, crop = true).apply {
-                contentDescription = "$name look"; setOnClickListener { selectLook(m) }
+                contentDescription = "$name look"; setOnClickListener { if (Pro.locked(m)) openPro(Pro.lookFeature(m), this) else selectLook(m) }
             }
             lookTiles[m] = tile
             lRow.addView(tile, LinearLayout.LayoutParams(wrap, wrap).apply { if (i > 0) leftMargin = dpi(8f) })
@@ -428,7 +432,7 @@ class CropActivity : ComponentActivity() {
         crop.editingSecond = !cropMode && secondUri != null
         crop.focusMode = a
         setActive(doubleBtn, secondUri != null)
-        doubleBtn.contentDescription = if (secondUri != null) "Double exposure on" else "Double exposure off"
+        doubleBtn.contentDescription = if (Pro.doubleLocked) "Double exposure, Pro feature" else if (secondUri != null) "Double exposure on" else "Double exposure off"
     }
 
     /** Compose's Crop pill: the camera's Follow guide pill (FollowToggle), with a crop mark. */
@@ -482,6 +486,7 @@ class CropActivity : ComponentActivity() {
     // ------------------------------------------------------------- double exposure
     /** Off: pick the second photo. On: its options, in the camera's sheet. */
     private fun onDoubleBtn() {
+        if (Pro.doubleLocked) { openPro(ProFeature.DoubleExposure, doubleBtn); return }   // Free: the upgrade sheet only
         if (secondUri == null) pickSecond.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) else showDoubleSheet()
     }
 
@@ -549,6 +554,7 @@ class CropActivity : ComponentActivity() {
     }
 
     private fun restoreSecond() {
+        if (Pro.doubleLocked) return                   // Free: a remembered pair stays remembered, but isn't laid over
         val p = prefs.getString("dbl:$src", null)?.split("|") ?: return
         runCatching { loadSecond(Uri.parse(p[0]), p) }
     }
@@ -615,6 +621,58 @@ class CropActivity : ComponentActivity() {
         lookControls.setValue(v)
         if (recipe.mode.isFocusSlider(slot)) crop.flashMask()
         crop.invalidate(); rememberArt()
+    }
+
+    // ------------------------------------------------------------- Free and Pro (as in the camera)
+    private var proSheet: UpgradeSheet? = null
+    private val proChanged: () -> Unit = { if (!isFinishing && !isDestroyed) { syncPro(); applyTab() } }
+
+    private fun chooseGuide(g: Guide) {
+        if (crop.guide != g) { crop.guide = g; crop.anchor = prefs.getInt("anchor:${g.name}", 0); onGuideChanged() }
+    }
+
+    /**
+     * A Pro feature tapped while Free: a Look renders on this photo at its defaults, a guide is drawn over it, and
+     * the upgrade sheet opens. Closing puts the photo's own Look, values and guide straight back (none of the
+     * preview is remembered); a purchase goes on to the feature.
+     */
+    private fun openPro(f: ProFeature, from: View?) {
+        if (proSheet != null) return
+        when (f) {
+            is ProFeature.Look -> crop.recipe = crop.pinTilt(recipe.copy(mode = f.mode, values = f.mode.defaults, follow = false))
+            is ProFeature.GuideOf -> crop.previewGuide = f.guide
+            else -> {}
+        }
+        crop.invalidate()
+        proSheet = UpgradeSheet(this, f) { unlocked ->
+            proSheet = null
+            crop.previewGuide = null; crop.recipe = recipe; crop.invalidate()
+            if (unlocked) when (f) {
+                is ProFeature.Look -> selectLook(f.mode)
+                is ProFeature.GuideOf -> chooseGuide(f.guide)
+                is ProFeature.DoubleExposure -> onDoubleBtn()
+                else -> {}
+            }
+            from?.post { from.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+        }.show()
+    }
+
+    private fun syncPro() {
+        for ((m, t) in lookTiles) markTile(t, Catalog.looks.first { it.first == m }.second, "look", Pro.locked(m))
+        for ((g, t) in composeTiles) markTile(t, Catalog.guides.first { it.first == g }.second, "guide", Pro.locked(g))
+        doubleBtn.foreground = if (Pro.doubleLocked) android.graphics.drawable.InsetDrawable(
+            androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_crown)!!.mutate(), dpi(20f), dpi(1f), dpi(1f), dpi(20f)) else null
+        doubleBtn.contentDescription = if (Pro.doubleLocked) "Double exposure, Pro feature" else if (secondUri != null) "Double exposure on" else "Double exposure off"
+    }
+
+    private fun markTile(t: TileView, name: String, kind: String, locked: Boolean) {
+        t.pro = locked
+        t.contentDescription = if (locked) "$name $kind, Pro feature" else "$name $kind"
+        t.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info); info.className = android.widget.Button::class.java.name
+            }
+        }
     }
 
     private fun rememberArt() { prefs.edit().putString("art:$src", recipe.encode()).apply() }
@@ -736,6 +794,8 @@ class CropActivity : ComponentActivity() {
     private fun save() {
         val view = crop.bmp ?: return
         if (busy) return
+        // never a Pro Look or pair saved without Pro (the pickers already prevent it; this is the last gate)
+        if (proSheet != null || Pro.locked(recipe.mode) || (secondUri != null && Pro.doubleLocked)) return
         busy = true; note("Saving a copy…"); remember()
         val cx = crop.cx; val cy = crop.cy; val cw = crop.cw; val ch = crop.ch; val deg = Math.toDegrees(crop.theta.toDouble()).toFloat()
         // the copy is rendered on the cropped, straightened picture, so it uses the crop-space mask

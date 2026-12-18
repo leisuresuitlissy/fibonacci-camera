@@ -15,6 +15,8 @@ adb shell settings put global window_animation_scale 0; adb shell settings put g
 echo "API $API" > "$OUT/summary.txt"
 adb install -r "$APK" > "$OUT/install.txt" 2>&1
 adb shell pm grant $PKG android.permission.CAMERA
+# Free/Pro: the existing Look checks below run as Pro (simulated entitlement, kept by the app); freemium.sh tests Free
+adb shell am start -W -n $ACT -e fibEntitlement PRO > /dev/null; sleep 6; adb shell am force-stop $PKG
 adb shell pm list packages | grep fibcam | tr -d '\r' >> "$OUT/summary.txt"
 adb shell dumpsys package $PKG | grep -E "versionName|versionCode" | head -2 >> "$OUT/summary.txt"
 take() {   # name, fibShot spec, optional "land": hold the phone sideways (accelerometer) before the shot
@@ -84,6 +86,9 @@ if [ "$API" != "30" ]; then
   echo "lab: $(ls "$OUT/compare" | grep -c '\.jpg$') rendered, $(ls "$OUT/compare" | grep -c '\.err$') errors" >> "$OUT/summary.txt"
   cat "$OUT"/compare/*.err >> "$OUT/summary.txt" 2>/dev/null || true
 fi
+bash "$(dirname "$0")/freemium.sh" "$OUT" || true
+grep -h "^FAIL" "$OUT/freemium.txt" >> "$OUT/summary.txt" 2>/dev/null || true
+echo "freemium: $(grep -c '^PASS' "$OUT/freemium.txt" 2>/dev/null) pass, $(grep -c '^FAIL' "$OUT/freemium.txt" 2>/dev/null) fail, $(grep -c '^SKIP' "$OUT/freemium.txt" 2>/dev/null) skip" >> "$OUT/summary.txt"
 grep -h "FAILED\|FATAL\|AndroidRuntime" "$OUT"/shots/*-log.txt "$OUT/compare-log.txt" 2>/dev/null | head -20 >> "$OUT/summary.txt" || true
 cat "$OUT/summary.txt"
 exit 0

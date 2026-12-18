@@ -81,6 +81,10 @@ android {
         }
     }
 
+    // Free/Pro (Lissy 18 Dec): the simulated entitlement and its QA test controls live in src/qa only; release
+    // builds compile src/release (no simulation, no test controls). Debug builds are local dev builds: simulated too.
+    sourceSets { getByName("debug") { java.srcDir("src/qa/java") } }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

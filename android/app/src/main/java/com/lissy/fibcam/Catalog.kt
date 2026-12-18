@@ -12,14 +12,18 @@ object Catalog {
         Triple(Guide.DYNAMIC, "Dynamic", R.drawable.comp_dynamic), Triple(Guide.CENTRE, "Centre", R.drawable.comp_centre),
         Triple(Guide.MARKS, "Crop", R.drawable.comp_crop))
 
+    /**
+     * The Looks carousel, in Lissy's order for Free and Pro alike (18 Dec 2026): free Looks early, Tilt Shift in the
+     * first screenful, Pro Looks spread out. Order only: each Look keeps its id, name, artwork and settings.
+     */
     val looks: List<Triple<ArtMode, String, Int>> = listOf(
         Triple(ArtMode.OFF, "Original", R.drawable.look_original), Triple(ArtMode.HOLGA, "Plastic", R.drawable.look_holga),
-        Triple(ArtMode.PINHOLE, "Pinhole", R.drawable.look_pinhole), Triple(ArtMode.TILT_SHIFT, "Tilt shift", R.drawable.look_tilt_shift),
-        Triple(ArtMode.GRAINY_FILM, "Grainy film", R.drawable.look_grainy_film), Triple(ArtMode.CROSS_PROCESS, "Cross process", R.drawable.look_cross_process),
-        Triple(ArtMode.CYANOTYPE, "Cyanotype", R.drawable.look_cyanotype), Triple(ArtMode.DREAM_LENS, "Dream lens", R.drawable.look_dream_lens),
-        Triple(ArtMode.INFRARED, "Infrared", R.drawable.look_infrared), Triple(ArtMode.KINO, "Kino", R.drawable.look_kino),
+        Triple(ArtMode.GRAINY_FILM, "Grainy film", R.drawable.look_grainy_film), Triple(ArtMode.TILT_SHIFT, "Tilt shift", R.drawable.look_tilt_shift),
+        Triple(ArtMode.DREAM_LENS, "Dream lens", R.drawable.look_dream_lens), Triple(ArtMode.PINHOLE, "Pinhole", R.drawable.look_pinhole),
+        Triple(ArtMode.CROSS_PROCESS, "Cross process", R.drawable.look_cross_process), Triple(ArtMode.CYANOTYPE, "Cyanotype", R.drawable.look_cyanotype),
+        Triple(ArtMode.KINO, "Kino", R.drawable.look_kino), Triple(ArtMode.INFRARED, "Infrared", R.drawable.look_infrared),
         Triple(ArtMode.EXPIRED, "Expired", R.drawable.look_expired), Triple(ArtMode.REDSCALE, "Redscale", R.drawable.look_redscale),
-        Triple(ArtMode.SOLARISED, "Solarised", R.drawable.look_solarised), Triple(ArtMode.INSTANT, "Instant", R.drawable.look_instant),
+        Triple(ArtMode.INSTANT, "Instant", R.drawable.look_instant), Triple(ArtMode.SOLARISED, "Solarised", R.drawable.look_solarised),
         Triple(ArtMode.BLEACH_BYPASS, "Bleach bypass", R.drawable.look_bleach_bypass))
 
     /** The alternatives a guide offers (the camera's sub-options row): Spiral's corners, Triangle's diagonals. */

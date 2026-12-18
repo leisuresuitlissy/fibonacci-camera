@@ -129,6 +129,9 @@ class CropView(ctx: Context) : View(ctx) {
     }
     /** The anchor Follow guide is using, marked as in the viewfinder; -1 for none. */
     var selectedAnchor = -1
+    /** A Pro guide drawn while the upgrade sheet is up (Free); [guide] and everything it drives stay as they are. */
+    var previewGuide: Guide? = null
+        set(v) { field = v; invalidate() }
         set(v) { field = v; invalidate() }
     private var downX = 0f; private var downY = 0f; private var downT = 0L; private var multi = false
     private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
@@ -303,7 +306,9 @@ class CropView(ctx: Context) : View(ctx) {
         // guide, in the crop's own frame
         c.save(); c.translate(sc.x, sc.y); c.rotate(sdeg)
         c.clipRect(-w / 2, -h / 2, w / 2, h / 2)
-        painter.draw(c, RectF(-w / 2, -h / 2, w / 2, h / 2), guide, quadrant, triFlip, trueSpiral = true, selected = selectedAnchor)
+        val pg = previewGuide
+        if (pg != null) painter.draw(c, RectF(-w / 2, -h / 2, w / 2, h / 2), pg, 0, false, trueSpiral = true, selected = -1)
+        else painter.draw(c, RectF(-w / 2, -h / 2, w / 2, h / 2), guide, quadrant, triFlip, trueSpiral = true, selected = selectedAnchor)
         c.restore()
         recipe?.let { r ->
             // Look tab: briefly show the simulated focus region, in the crop's frame (never saved)

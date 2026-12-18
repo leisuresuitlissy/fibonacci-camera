@@ -115,6 +115,10 @@ class TileView(ctx: Context, private val art: Bitmap?, private val boxW: Float, 
                private val crop: Boolean) : View(ctx) {
     var chosen = false
         set(v) { field = v; tp.typeface = if (v) T.semibold else T.medium; requestLayout(); invalidate() }
+    /** Pro feature while Free (Lissy's mockup): the thumbnail under 25% black and a small Amber crown, top right. */
+    var pro = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private val crown by lazy { androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_crown)!!.mutate() }
     private val d = ctx.dp(1f)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -173,11 +177,19 @@ class TileView(ctx: Context, private val art: Bitmap?, private val boxW: Float, 
             } else src.set(0, 0, b.width, b.height)
             p.color = Color.WHITE; c.drawBitmap(b, src, dst, p)
         }
+        if (pro) { p.color = T.alpha(Color.BLACK, 0.25f); c.drawRect(0f, 0f, bw, bh, p) }   // the thumbnail only, never the label
         c.restore()
         // the border sits inside the box, like Figma's inside strokes
         val sw = (if (chosen) 2f else 1f) * d
         stroke.strokeWidth = sw; stroke.color = if (chosen) T.AMBER else T.BORDER
         c.drawRoundRect(sw / 2, sw / 2, bw - sw / 2, bh - sw / 2, (r - sw / 2).coerceAtLeast(0f), (r - sw / 2).coerceAtLeast(0f), stroke)
+        if (pro) {
+            // 20dp dark translucent badge, 3dp in from the top and right edges, a 14dp crown inside
+            val bx = bw - 3 * d - 10 * d; val by = 3 * d + 10 * d
+            p.color = T.alpha(Color.BLACK, 0.55f); c.drawCircle(bx, by, 10 * d, p)
+            crown.setBounds((bx - 7 * d).roundToInt(), (by - 7 * d).roundToInt(), (bx + 7 * d).roundToInt(), (by + 7 * d).roundToInt())
+            crown.draw(c)
+        }
         tp.color = if (chosen) T.AMBER else T.IVORY
         val fm = tp.fontMetrics
         val lineH = labelSize * 1.2f * d

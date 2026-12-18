@@ -239,6 +239,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         T.init(this)
+        Pro.init(this)
+        intent?.getStringExtra("fibEntitlement")?.let { Pro.source.testHook(it) }   // CI only (QA build); ignored in release
         WindowCompat.setDecorFitsSystemWindows(window, false)
         shot = intent?.getStringExtra("fibShot")
         saveOriginal = prefs.getBoolean("saveOriginal", true)
@@ -267,6 +269,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         blend = runCatching { Blend.valueOf(prefs.getString("blend", Blend.SCREEN.name)!!) }.getOrDefault(Blend.SCREEN)
         blendStrength = prefs.getFloat("blendStrength", 0.6f)
         shot?.let { applyShot(it) }
+        freeLimits(starting = true)                    // Free: no Pro Look, guide or Double Exposure carried in
         setContentView(buildUi())
         screenFlash = ScreenFlashView(this).also { root.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)) }
         screenFlash.setScreenFlashWindow(window)
@@ -280,7 +283,8 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }
         overlay.squareGuide = art == ArtMode.HOLGA
         overlay.guideOpacity = guideOpacity
-        applyGuide(); applyArtUi(); applyLayer(); syncFlashBtn(); syncDoubleBtn()
+        applyGuide(); applyArtUi(); applyLayer(); syncFlashBtn(); syncDoubleBtn(); syncPro()
+        Pro.source.addListener(proChanged)
         firstUri?.let { if (double) loadFirst(it) }
         loadThumb()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -354,6 +358,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     override fun onDestroy() {
         super.onDestroy()
+        Pro.source.removeListener(proChanged); proSheet?.dismiss()
         analysisExecutor.shutdown(); saveExecutor.shutdown(); viewerExecutor.shutdown()
         glLive?.release(); glLive = null
     }
@@ -495,7 +500,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         comps.forEachIndexed { i, (g, v) ->
             val t = TileView(this, bmp(v.second), 60f, 50f, RectF(0f, 0f, 60f, 50f), 4f, T.GRAPHITE, v.first, 11f, crop = false).apply {
                 contentDescription = "${v.first} guide"
-                setOnClickListener { if (guide != g) { guide = g; aligned = false; save(); applyGuide(); guideMoved() } }
+                setOnClickListener { if (Pro.locked(g)) openPro(Pro.guideFeature(g), this) else chooseGuide(g) }
             }
             composeTiles[g] = t
             cRow.addView(t, LinearLayout.LayoutParams(wrap, wrap).apply { if (i > 0) leftMargin = dpi(8f) })
@@ -508,7 +513,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         looks.forEachIndexed { i, (m, v) ->
             val t = TileView(this, bmp(v.second), 60f, 50f, RectF(0f, 0f, 60f, 50f), 8f, null, v.first, 11f, crop = true).apply {
                 contentDescription = "${v.first} look"
-                setOnClickListener { selectLook(m) }
+                setOnClickListener { if (Pro.locked(m)) openPro(Pro.lookFeature(m), this) else selectLook(m) }
             }
             lookTiles[m] = t
             lRow.addView(t, LinearLayout.LayoutParams(wrap, wrap).apply { if (i > 0) leftMargin = dpi(8f) })
@@ -675,13 +680,14 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     // ---- double exposure
     private fun syncDoubleBtn() {
         setActive(doubleBtn, doubleIcon, double)
-        doubleBtn.contentDescription = if (double) "Double exposure on" else "Double exposure off"
+        doubleBtn.contentDescription = if (Pro.doubleLocked) "Double exposure, Pro feature" else if (double) "Double exposure on" else "Double exposure off"
         doubleLabel.setTextColor(if (double) T.AMBER else T.IVORY)
         doubleLabel.text = if (!double) "Double exposure" else if (firstUri == null) "1 of 2" else "2 of 2"
     }
 
     /** Every tap opens the options (blend, strength, first frame, turn off); from off, it turns double exposure on first. */
     private fun onDoubleBtn() {
+        if (Pro.doubleLocked) { openPro(ProFeature.DoubleExposure, doubleBtn); return }   // Free: the upgrade sheet only
         if (!double) {
             double = true; firstUri?.let { loadFirst(it) }
             save(); syncDoubleBtn(); applyGhost()
@@ -903,6 +909,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (Art.gl) { tiltSlide?.cancel(); tiltSlide = null; follow = false; android.util.Log.i("CLGL", "LOOK ${m.name} chosen: Focus on guide off") }
         // each look keeps its own settings; Original just pauses the look, nothing is forgotten
         art = m; artState = Art.loadState(prefs, m); artParam = 0
+        if (!Pro.isProLook(m)) prefs.edit().putString("fm:lastFreeLook", m.name).apply()   // where Free goes back to when Pro ends
         if (m == ArtMode.HOLGA) liveSeed = (Math.random() * 1000).toFloat()   // Plastic: a fresh leak, kept until the shot
         placeTiltOnGuide()
         overlay.squareGuide = art == ArtMode.HOLGA; overlay.invalidate(); updateHud()
@@ -1002,6 +1009,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun applyLiveArt() {
         if (!::preview.isInitialized) return
         if (Art.gl) { applyLiveGl(); return }
+        if (previewLook != null) { applyPreviewAgsl(); return }
         if (!Art.supported || art == ArtMode.OFF || overlay.frame.isEmpty) { if (Build.VERSION.SDK_INT >= 31) camLayer.setRenderEffect(null); liveShader = null; return }
         if (Build.VERSION.SDK_INT < 33) return
         val f = overlay.frame
@@ -1032,6 +1040,13 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private var glLive: com.lissy.fibcam.gl.GlPreview? = null
     private fun applyLiveGl() {
         val gp = glLive
+        previewLook?.let { pm ->
+            // a Pro Look tried while Free: the same pipeline at its own defaults, never saved, never captured
+            val fr = overlay.frame
+            gp?.params = com.lissy.fibcam.gl.GlPreview.Params(pm, (previewValues ?: pm.defaults).copyOf(), liveSeed, previewMask(pm),
+                null, blend.ordinal, blendStrength, fr.width().roundToInt(), fr.height().roundToInt())
+            return
+        }
         val on = art != ArtMode.OFF && !overlay.frame.isEmpty
         val g = ghostBmp?.takeIf { double }
         if (g != null) ghost.visibility = if (on) View.INVISIBLE else View.VISIBLE
@@ -1042,6 +1057,154 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             overlay.frame.width().roundToInt(), overlay.frame.height().roundToInt())
     }
     private fun liveFor(m: ArtMode): RuntimeShader? = if (liveMode == m) liveShader else null
+
+    // =========================================================== Free and Pro (Lissy, 18 Dec 2026)
+    /** The open upgrade sheet; one at a time, however fast the taps come. */
+    private var proSheet: UpgradeSheet? = null
+    /** A Pro Look shown live behind the sheet, at its approved defaults. Only in memory: never saved, never shot. */
+    private var previewLook: ArtMode? = null
+    private var previewValues: FloatArray? = null
+    /** A Pro guide drawn over the viewfinder behind the sheet; the chosen guide (and everything it drives) stays. */
+    private var previewGuide: Guide? = null
+    private val proChanged: () -> Unit = { onEntitlementChanged() }
+
+    /** Choosing a guide (a tile, or a purchase that unlocked one). */
+    private fun chooseGuide(g: Guide) {
+        if (guide == g) return
+        guide = g; aligned = false
+        if (!Pro.isProGuide(g)) prefs.edit().putString("fm:lastFreeGuide", g.name).apply()
+        save(); applyGuide(); guideMoved()
+    }
+
+    /**
+     * A Pro feature tapped while Free: its preview goes live at once (a Look on the camera feed, a guide over it;
+     * Double Exposure shows nothing extra) and the upgrade sheet opens. Closing the sheet, any way, puts back
+     * exactly what was there; a purchase goes straight on to the feature.
+     */
+    private fun openPro(f: ProFeature, from: View?) {
+        if (proSheet != null) return
+        when (f) {
+            is ProFeature.Look -> { previewLook = f.mode; previewValues = f.mode.defaults
+                overlay.squareGuide = f.mode == ArtMode.HOLGA; overlay.invalidate(); applyLiveArt() }
+            is ProFeature.GuideOf -> { previewGuide = f.guide
+                overlay.guide = f.guide; overlay.quadrant = 0; overlay.triFlip = false; overlay.selectedAnchor = -1; overlay.invalidate() }
+            else -> {}
+        }
+        android.util.Log.i("CLPRO", "SHEET ${Pro.heading(f)}")
+        proSheet = UpgradeSheet(this, f) { unlocked ->
+            proSheet = null
+            endPreview()
+            android.util.Log.i("CLPRO", "SHEET closed unlocked=$unlocked look=${art.name} guide=${guide.name}")
+            if (unlocked) when (f) {
+                is ProFeature.Look -> { selectLook(f.mode) }
+                is ProFeature.GuideOf -> chooseGuide(f.guide)
+                is ProFeature.DoubleExposure -> onDoubleBtn()        // the normal Double Exposure workflow
+                else -> {}
+            }
+            // accessibility focus goes back to what opened the sheet
+            from?.post { from.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+        }.show()
+    }
+
+    /** Puts the camera back as it was before the preview: Look, its values, guide and its settings untouched. */
+    private fun endPreview() {
+        val hadLook = previewLook != null
+        previewLook = null; previewValues = null
+        if (previewGuide != null) {
+            previewGuide = null
+            overlay.guide = guide; overlay.quadrant = quadrant; overlay.triFlip = triFlip; overlay.align = align
+            syncFollow()
+        }
+        overlay.squareGuide = art == ArtMode.HOLGA; overlay.invalidate()
+        if (hadLook) applyLiveArt()
+    }
+
+    /** The preview Look's focus region at its defaults (no guide, no tap), as choosing it fresh would give. */
+    private fun previewMask(m: ArtMode): FocusMask {
+        val fr = overlay.frame
+        return Focus.resolve(m, previewValues ?: m.defaults, false, null, null, null, if (fr.isEmpty) 0.75f else fr.width() / fr.height())
+    }
+
+    /** The RenderEffect (non-GL) path for the preview: same shader and uniforms as choosing the Look would use. */
+    private fun applyPreviewAgsl() {
+        val m = previewLook ?: return
+        if (Build.VERSION.SDK_INT < 33 || overlay.frame.isEmpty) return
+        val f = overlay.frame; val v = previewValues ?: m.defaults
+        if (m == ArtMode.TILT_SHIFT) {
+            val fx = liveTilt ?: TiltFx.create().also { liveTilt = it }
+            if (fx != null) { camLayer.setRenderEffect(fx.effect(v, f.left, f.top, f.width(), f.height(), liveSeed, previewMask(m))); return }
+        }
+        val sh = Art.newShader(m) ?: return
+        liveShader = null; liveMode = null
+        Art.setUniforms(sh, m, v, f.left, f.top, f.width(), f.height(), liveSeed, previewMask(m))
+        camLayer.setRenderEffect(RenderEffect.createRuntimeShaderEffect(sh, "content"))
+    }
+
+    /**
+     * Free can't hold a Pro Look, guide or Double Exposure (a downgrade, an expiry, a remembered setting):
+     * the Look goes back to the last free Look used (else Original), the guide to the last free guide (else Off),
+     * Double Exposure turns off. Looks' saved settings, photos and other settings are left alone, and a photo
+     * that is already saving finishes (its settings were taken at the press).
+     */
+    private fun freeLimits(starting: Boolean) {
+        if (Pro.isPro) return
+        val was = Triple(art, guide, double)
+        if (Pro.isProLook(art)) {
+            val back = prefs.getString("fm:lastFreeLook", null)?.let { n -> runCatching { ArtMode.valueOf(n) }.getOrNull() }?.takeIf { !Pro.isProLook(it) } ?: ArtMode.OFF
+            if (starting) { art = back; artState = Art.loadState(prefs, back); artParam = 0 } else selectLook(back)
+        }
+        if (Pro.isProGuide(guide)) {
+            val back = prefs.getString("fm:lastFreeGuide", null)?.let { n -> runCatching { Guide.valueOf(n) }.getOrNull() }?.takeIf { !Pro.isProGuide(it) } ?: Guide.OFF
+            if (starting) guide = back else chooseGuide(back)
+        }
+        if (double) { if (starting) double = false else turnOffDouble() }
+        if (starting && was != Triple(art, guide, double)) save()
+    }
+
+    private fun onEntitlementChanged() {
+        if (isFinishing || isDestroyed) return
+        android.util.Log.i("CLPRO", "ENTITLEMENT ${if (Pro.isPro) "PRO" else "FREE"}")
+        if (!Pro.isPro) freeLimits(starting = false)
+        syncPro(); syncDoubleBtn()
+        settingsProEntry?.let { fillProEntry(it) }
+        root.announceForAccessibility(if (Pro.isPro) "Crooked Light Pro is active" else "Free version")
+    }
+
+    /** Crowns and dimming on Pro tiles while Free; none at all with Pro. */
+    private fun syncPro() {
+        for ((m, t) in lookTiles) markTile(t, Catalog.looks.first { it.first == m }.second, "look", Pro.locked(m))
+        for ((g, t) in composeTiles) markTile(t, Catalog.guides.first { it.first == g }.second, "guide", Pro.locked(g))
+        doubleIcon.foreground = if (Pro.doubleLocked) android.graphics.drawable.InsetDrawable(
+            ContextCompat.getDrawable(this, R.drawable.ic_crown)!!.mutate(), dpi(12f), 0, 0, dpi(12f)) else null   // 12dp crown, icon's top right
+    }
+
+    private fun markTile(t: TileView, name: String, kind: String, locked: Boolean) {
+        t.pro = locked
+        t.contentDescription = if (locked) "$name $kind, Pro feature" else "$name $kind"
+        t.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info); info.className = android.widget.Button::class.java.name
+            }
+        }
+    }
+
+    /** Settings' one Pro entry: an invitation while Free, a confirmation with Pro. */
+    private var settingsProEntry: LinearLayout? = null
+    private fun fillProEntry(c: LinearLayout) {
+        c.removeAllViews()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16f), dpi(14f), dpi(12f), dpi(14f)); minimumHeight = dpi(72f) }
+        row.addView(ImageView(this).apply { setImageResource(R.drawable.ic_crown); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dpi(20f), dpi(20f)).apply { rightMargin = dpi(12f) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pro = Pro.isPro
+        col.addView(text("Crooked Light Pro", 14f, T.IVORY, T.medium).apply { lineHeight = dpi(19.6f) })
+        col.addView(text(if (pro) "Active. All Looks, composition guides and Double Exposure are unlocked." else "Unlock all Looks, composition guides and Double Exposure.",
+            12f, T.SUBTLE, T.regular).apply { maxLines = 3; lineHeight = dpi(16.8f) }, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dpi(4f) })
+        row.addView(col, LinearLayout.LayoutParams(0, wrap, 1f))
+        if (!pro) row.addView(ImageView(this).apply { setImageResource(R.drawable.ic_chevron); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dpi(18f), dpi(18f)))
+        c.addView(row, LinearLayout.LayoutParams(match, wrap))
+        if (pro) { c.setOnClickListener(null); c.isClickable = false; c.contentDescription = "Crooked Light Pro, active" }
+        else { c.setOnClickListener { openPro(ProFeature.All, c) }; c.contentDescription = "Crooked Light Pro. Unlock all Looks, composition guides and Double Exposure." }
+    }
 
     // ---- exposure
     /**
@@ -1216,7 +1379,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         }, LinearLayout.LayoutParams(match, dpi(22f)).apply { topMargin = dpi(12f) })
         g.addView(gBox)
 
-        body.addView(actionCard("Reset camera settings", R.drawable.ic_reset_cam) { confirmReset() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(24f) })
+        // Crooked Light Pro: the one place in the app that invites an upgrade (Lissy, 18 Dec)
+        settingsProEntry = card().also { fillProEntry(it); body.addView(it, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(24f) }) }
+        body.addView(actionCard("Reset camera settings", R.drawable.ic_reset_cam) { confirmReset() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(10f) })
         body.addView(actionCard("About Crooked Light", R.drawable.ic_chevron) { showAbout() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(10f) })
         body.addView(actionCard("Privacy policy", R.drawable.ic_chevron) { openPrivacyPolicy() }, LinearLayout.LayoutParams(match, dpi(48f)).apply { topMargin = dpi(10f) })
 
@@ -1231,7 +1396,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             .onFailure { Toast.makeText(this, "No browser found. The policy is at ${BuildConfig.PRIVACY_POLICY_URL}", Toast.LENGTH_LONG).show() }
     }
 
-    private fun closeSettings() { settingsView?.let { root.removeView(it) }; settingsView = null }
+    private fun closeSettings() { settingsView?.let { root.removeView(it) }; settingsView = null; settingsProEntry = null }
 
     /** Clears camera preferences (guide, Looks, exposure, toggles). Photos and their saved Look recipes are untouched. */
     private fun confirmReset() {
@@ -1257,7 +1422,11 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun showAbout() {
         sheet { box, dlg ->
             box.addView(label("Crooked Light", 17f, cText, T.semibold))
-            box.addView(label("Version ${installedName()} (build ${installedCode()})", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(14f)) })
+            var taps = 0
+            box.addView(label("Version ${installedName()} (build ${installedCode()})", 13f, cMuted).apply { setPadding(0, dpi(6f), 0, dpi(14f))
+                // QA build: seven taps on the version number open the hidden test controls (none exist in release)
+                Pro.source.testTools?.let { tools -> setOnClickListener { if (++taps >= 7) { taps = 0; dlg.dismiss(); tools(this@MainActivity) } } }
+            })
             box.addView(label("Updates come through Google Play.", 12f, cMuted).apply { setPadding(0, 0, 0, dpi(12f)) })
             box.addView(sheetButton("Done", true) { dlg.dismiss() }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dpi(8f) })
         }
@@ -1718,6 +1887,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
 
     // =========================================================== capture
     private fun capture(btn: View) {
+        if (proSheet != null || previewLook != null) return     // nothing is captured while the upgrade sheet is up
         val cap = imageCapture ?: return
         btn.animate().scaleX(0.9f).scaleY(0.9f).setDuration(70).withEndAction { btn.animate().scaleX(1f).scaleY(1f).setDuration(90).start() }.start()
         stage.animate().alpha(0.35f).setDuration(60).withEndAction { stage.animate().alpha(1f).setDuration(160).start() }.start()
