@@ -203,6 +203,102 @@ float3 leakColour(float style, float along, float depth, float pick) {
     float3 b = pick < 0.5 ? neut : float3(1.0, 0.62, 0.20);
     return mix(a, b, along * 0.6);
 }
+// ---- Plastic's warm, neutral and mixed light leaks (Lissy 19 Dec) ----
+// Built like real accidental exposure on a toy camera: one to three pieces of stray light per photo, each a
+// different kind (a thin streak in from an edge, a film-gate burn running along part of an edge, an uneven
+// corner bloom, a broad fog along part of an edge, now and then a stray reflection inside the frame), from any
+// side or corner, with coherent wobble so nothing is ruler-straight. Everything comes from the photo's seed, in
+// the square's own coordinates, so the viewfinder and the saved photo get the same leak at any size.
+// Cool leaks keep their original treatment (in main, below).
+float lkH(float k, float n) { return hash(float2(seed + k * 13.7, n)); }
+float2 lkSide(float2 sq, float side) {
+    return side < 1.0 ? sq : (side < 2.0 ? float2(sq.y, 1.0 - sq.x) : (side < 3.0 ? float2(1.0 - sq.x, 1.0 - sq.y) : float2(1.0 - sq.y, sq.x)));
+}
+// One piece of stray light: x = density (above 1 burns through), y = how hot its core runs (0..1).
+float2 lkPart(float2 sq, float k) {
+    float2 q = lkSide(sq, floor(lkH(k, 1.0) * 4.0));
+    float2 wq = q * (1.6 + 2.4 * lkH(k, 2.0)) + float2(seed * 0.37 + k * 5.1, seed * 0.53 - k * 3.7);
+    q += (float2(vnoise(wq), vnoise(wq + 19.7)) - 0.5) * (0.05 + 0.10 * lkH(k, 3.0));
+    float y = max(q.y, 0.0);
+    float t = lkH(k, 4.0);
+    float at = 0.08 + 0.84 * lkH(k, 5.0);
+    float d = 0.0; float hot = 0.0;
+    if (t < 0.15) {
+        // a thin streak in from the edge: leaning, and either tapering or fanning out as it goes in
+        float lean = (lkH(k, 6.0) - 0.5) * 1.2;
+        float w = (0.03 + 0.07 * lkH(k, 7.0)) * max(0.4, 1.0 + y * mix(-1.2, 4.0, lkH(k, 8.0)));
+        float reach = 0.14 + 0.32 * lkH(k, 9.0);
+        float x = abs(q.x - at - y * lean);
+        float fall = exp(-pow(y / reach, 1.4));
+        float core = exp(-pow(x / w, 1.4));
+        d = (core * 0.85 + exp(-x / (w * 3.0 + 0.07)) * 0.6) * fall; hot = core * fall;
+    } else if (t < 0.3) {
+        // a film-gate burn: a band just inside the edge, running along part of it
+        float y0 = 0.005 + 0.06 * lkH(k, 6.0) + (q.x - 0.5) * (q.x - 0.5) * (lkH(k, 10.0) - 0.5) * 0.3;
+        float w = 0.03 + 0.07 * lkH(k, 7.0);
+        float a0 = lkH(k, 8.0) * 0.5; float a1 = a0 + 0.35 + 0.6 * lkH(k, 9.0);
+        float span = smoothstep(a0 - 0.12, a0 + 0.1, q.x) * (1.0 - smoothstep(a1 - 0.1, a1 + 0.15, q.x));
+        float dy = q.y - y0;
+        float band = exp(-pow(abs(dy) / (dy > 0.0 ? w * 1.8 : w * 0.7), 1.3));   // crisper towards the edge, bleeding inwards
+        d = (band * 0.85 + exp(-max(dy, 0.0) / (w * 3.5 + 0.07)) * 0.5) * span; hot = band * span * 0.6;
+    } else if (t < 0.55) {
+        // an uneven bloom out of a corner, stretched along one side or the other
+        float2 c = float2(lkH(k, 6.0) < 0.5 ? 0.0 : 1.0, 0.0);
+        float r = length((q - c) * float2(1.0 + 1.6 * lkH(k, 7.0), 1.0 + 1.6 * lkH(k, 8.0))) / (0.22 + 0.34 * lkH(k, 9.0));
+        d = exp(-pow(r, 1.2)) * 1.2; hot = exp(-pow(r * 2.0, 2.0));
+    } else if (t < 0.9) {
+        // a broad, diffuse fog along part of an edge
+        float a0 = lkH(k, 6.0) * 0.6; float a1 = a0 + 0.3 + 0.7 * lkH(k, 7.0);
+        float span = smoothstep(a0 - 0.25, a0 + 0.15, q.x) * (1.0 - smoothstep(a1 - 0.15, a1 + 0.25, q.x));
+        d = exp(-pow(y / (0.12 + 0.3 * lkH(k, 8.0)), 1.1)) * span * (0.75 + 0.4 * lkH(k, 9.0));
+    } else {
+        // a stray bloom inside the frame, light bounced off the camera's insides
+        float2 c = float2(at, 0.12 + 0.25 * lkH(k, 6.0));
+        float r = length((q - c) * float2(1.0, 1.0 + lkH(k, 7.0))) / (0.06 + 0.12 * lkH(k, 8.0));
+        d = exp(-r * r) * 0.6; hot = exp(-r * r * 4.0) * 0.3;
+    }
+    // uneven density along it, like light through a badly sealed back
+    d *= 0.65 + 0.7 * vnoise(q * float2(4.0, 1.6) + seed * 1.9 + k * 11.0);
+    return float2(d, hot);
+}
+// Warm film exposure: deep red or crimson where the light is thin, vermilion, orange or amber through the body,
+// golden or peach where it is strong, warm cream to near white in a burn. pv and pw pick where in each family.
+float3 lkWarm(float t, float pv, float pw) {
+    float3 deep = mix(float3(0.62, 0.03, 0.03), float3(0.80, 0.05, 0.15), pw);
+    float3 mid = mix(float3(0.98, 0.24, 0.05), float3(1.0, 0.52, 0.10), pv);
+    float3 hi = mix(float3(1.0, 0.78, 0.30), float3(1.0, 0.86, 0.66), pw);
+    float3 c = mix(deep, mid, smoothstep(0.08, 0.6, t));
+    c = mix(c, hi, smoothstep(0.8, 1.25, t));
+    return mix(c, float3(1.0, 0.96, 0.88), smoothstep(1.35, 1.9, t));
+}
+// The stray light added to the picture as extra exposure: shadows lift and lose contrast, colour fogs in,
+// highlights roll off rather than clip, and a strong burn washes out detail. Untouched areas stay exactly as they were.
+float3 lkExpose(float3 c, float2 sq, float a) {
+    float g = p3 * (0.55 + 0.45 * a) * min(1.0, amt * 2.0);
+    float nh = lkH(0.0, 30.0);
+    float n = nh < 0.18 ? 3.0 : (nh < 0.55 ? 2.0 : 1.0);
+    float sev = 0.75 + 0.75 * pow(lkH(0.0, 31.0), 2.2);     // mostly gentle to moderate, now and then a real burn
+    float3 e = float3(0.0); float dens = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float k = float(i);
+        if (k < n) {
+            float sw = i == 0 ? sev : sev * (0.3 + 0.45 * lkH(k, 32.0));
+            float2 part = lkPart(sq, k);
+            float d = part.x * sw;
+            float3 col;
+            if (lks < 1.5) col = lkWarm(d * mix(0.5, 1.2, lkH(k, 33.0)), lkH(k, 34.0), lkH(k, 35.0));
+            else if (lks < 3.5) col = mix(float3(1.0, 0.86, 0.72), float3(1.0, 0.95, 0.86), smoothstep(0.2, 1.0, d));
+            else col = lkH(k, 36.0) < 0.45 ? mix(float3(0.20, 0.55, 1.0), float3(0.45, 0.92, 1.0), lkH(k, 37.0))
+                                         : lkWarm(d * mix(0.5, 1.2, lkH(k, 33.0)), lkH(k, 34.0), lkH(k, 35.0));
+            e += col * d + float3(1.0, 0.93, 0.8) * part.y * sw * 0.15;
+            dens += d;
+        }
+    }
+    e = max(e * g * 2.6 - 0.012, 0.0);   // the faint far tails are dropped, so untouched areas stay exactly as they were
+    float3 lit = 1.0 - (1.0 - c) * exp(-e);
+    // a strong burn flattens what's under it towards the light itself
+    return mix(lit, 1.0 - 0.6 * exp(-e), smoothstep(0.9, 2.0, dens * g * 2.6) * 0.55);
+}
 // How skin-coloured a pixel is, from its own colour (no face detection): red over blue in Cr/Cb, pinkish or
 // with real colour (so a pale pink cheek counts and a cream wall doesn't), not too saturated for its brightness
 // (a deep red wall, terracotta or an orange suit stay out) and away from deep shadow.
@@ -266,7 +362,8 @@ half4 main(float2 p) {
     c += fineGrain(p, luma(c)) * 0.05 * a;
     // The leak is light on the film: worked out here, added last (after Intensity and the Vignette), below.
     float3 leak = float3(0.0);
-    if (lks > 0.5 && p3 > 0.001) {
+    // Cool leaks (style 2) keep their original shape and colour; the others are made in lkExpose.
+    if (lks > 1.5 && lks < 2.5 && p3 > 0.001) {
         float side = floor(hash(float2(seed, 3.0)) * 4.0);
         float2 q = side < 1.0 ? sq : (side < 2.0 ? float2(sq.y, 1.0 - sq.x) : (side < 3.0 ? float2(1.0 - sq.x, 1.0 - sq.y) : float2(1.0 - sq.y, sq.x)));
         float along = q.x;
@@ -287,7 +384,9 @@ half4 main(float2 p) {
     float3 fx = clamp(c, 0.0, 1.0) * mix(0.55, 1.0, inside);   // Lissy 18 Dec: outside a little darker (was 0.72)
     float4 res4 = vignette(p, float4(mix(o.rgb, fx, a), o.a));
     // the leak fades in with Intensity the way the Vignette does, and isn't darkened by it
-    return half4(float4(screen(res4.rgb, leak * min(1.0, amt * 2.0)), res4.a));
+    float3 outc = screen(res4.rgb, leak * min(1.0, amt * 2.0));
+    if (lks > 0.5 && (lks < 1.5 || lks > 2.5) && p3 > 0.001) outc = lkExpose(outc, sq, a);
+    return half4(float4(outc, res4.a));
 }
 """,
         // A lensless camera: soft all over, softer and darker towards the edges, slightly muted, fine grain.

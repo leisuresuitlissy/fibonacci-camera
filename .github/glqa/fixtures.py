@@ -53,5 +53,9 @@ for s in (0, 10, 25, 50, 75, 100):
     L.append(f"GRAINY_FILM__elevated__s{s}|elevated.png|GRAINY_FILM|3={s}")
 for i in (25, 75, 100):
     L.append(f"GRAINY_FILM__colour__i{i}_s0|colour.png|GRAINY_FILM|0={i},3=0")
+# Plastic leaks (19 Dec refinement): the lab's fixed seed gives a warm leak; Leaks 0 / 50 / 100
+for lk in (0, 50, 100):
+    L.append(f"HOLGA__elevated__leaks{lk}|elevated.png|HOLGA|3={lk}")
+    L.append(f"HOLGA__desk__leaks{lk}|desk.png|HOLGA|3={lk}")
 open(os.path.join(lab, "spec.txt"), "w").write("\n".join(L) + "\n")
 print(len(L), "renders")
