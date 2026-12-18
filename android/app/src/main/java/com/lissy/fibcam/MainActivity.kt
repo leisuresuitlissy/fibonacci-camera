@@ -903,6 +903,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
         if (Art.gl) { tiltSlide?.cancel(); tiltSlide = null; follow = false; android.util.Log.i("CLGL", "LOOK ${m.name} chosen: Focus on guide off") }
         // each look keeps its own settings; Original just pauses the look, nothing is forgotten
         art = m; artState = Art.loadState(prefs, m); artParam = 0
+        if (m == ArtMode.HOLGA) liveSeed = (Math.random() * 1000).toFloat()   // Plastic: a fresh leak, kept until the shot
         placeTiltOnGuide()
         overlay.squareGuide = art == ArtMode.HOLGA; overlay.invalidate(); updateHud()
         save(); if (Art.gl) syncFollow(); applyArtUi(); applyLiveArt()
@@ -1758,6 +1759,7 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
                     saveDouble(first, uri, name, blendNow, strengthNow, recipe, tags)
                     firstUri = null; ghostBmp = null; prefs.edit().remove("firstUri").apply()
                     turnOffDouble()                                                // the pair is done: back to single shots
+                    if (recipe?.mode == ArtMode.HOLGA) { liveSeed = (Math.random() * 1000).toFloat(); applyLiveArt() }   // Plastic: next leak
                     loadThumb(); return
                 }
                 if (recipe != null) {

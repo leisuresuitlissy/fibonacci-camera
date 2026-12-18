@@ -182,7 +182,7 @@ class GlLooks {
         u2(p, "org", f[0], f[1]); u2(p, "res", f[2], f[3]); u2(p, "content_size", w.toFloat(), h.toFloat())
         u1(p, "amt", v.getOrElse(0) { 0f }); u1(p, "p1", v.getOrElse(1) { 0f })
         u1(p, "p2", v.getOrElse(2) { 0f }); u1(p, "p3", v.getOrElse(3) { 0f })
-        u1(p, "seed", seed); u1(p, "lks", v.getOrElse(5) { 0f }); u1(p, "p4", v.getOrElse(6) { 0f }); u1(p, "vgn", v.getOrElse(8) { 0f })
+        u1(p, "seed", seed); u1(p, "lks", Art.leakStyle(mode, v, seed)); u1(p, "p4", v.getOrElse(6) { 0f }); u1(p, "vgn", v.getOrElse(8) { 0f })
         GLES30.glUniform4f(loc(p, "msk"), m.cx, m.cy, m.angle, m.type.toFloat())
         GLES30.glUniform3f(loc(p, "msz"), m.size, m.feather, m.strength)
     }

@@ -127,7 +127,7 @@ class LookControls(ctx: Context) : FrameLayout(ctx) {
         for (i in 0 until namesRow.childCount) (namesRow.getChildAt(i) as TextView).apply { setTextColor(if (i == active) T.AMBER else T.IVORY); typeface = if (i == active) T.semibold else T.medium }
         namesRow.getChildAt(active)?.let { names.reveal(it, smooth = !rebuilt) }
         val d0 = mode.defaults
-        val changed = d0.indices.any { kotlin.math.abs(v.getOrElse(it) { d0[it] } - d0[it]) > 0.001f }
+        val changed = d0.indices.any { !(mode == ArtMode.HOLGA && it == 5) && kotlin.math.abs(v.getOrElse(it) { d0[it] } - d0[it]) > 0.001f }
         reset.isEnabled = changed; reset.alpha = if (changed) 1f else 0.4f
 
         val c = mode.controls[active]

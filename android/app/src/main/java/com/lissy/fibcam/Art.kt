@@ -67,7 +67,8 @@ enum class ArtMode(
         // GL (Lissy 10 Dec): Width starts, and Reset All returns, at 75 on the slider; saved widths load as saved
         start = if (BuildConfig.GL_LOOKS) mapOf(2 to 0.75f) else emptyMap()),
     HOLGA("PLASTIC", listOf("Intensity" to 0.5f, "Vignette" to 0.55f, "Softness" to 0.3f, "Leaks" to 0.80f, "Depth" to DEPTH_50),
-        listOf(INTENSITY, c("Softness", 2), VIGNETTE, c("Leaks", 3, choices = true), c("Saturation", 6), DEPTH),
+        // Plastic (Lissy 18 Dec): no leak colour row; each photo picks its own leak colour (Art.leakStyle)
+        listOf(INTENSITY, c("Softness", 2), VIGNETTE, c("Leaks", 3), c("Saturation", 6), DEPTH),
         variations = listOf("OFF", "WARM", "COOL", "NEUTRAL", "MIXED", "RANDOM"), variationLabel = "LEAK", defaultVariation = 1, extra = 0.5f to 0f),
     PINHOLE("PINHOLE", listOf("Intensity" to 0.5f, "Softness" to 0.3f, "Vignette" to 0.5f, "" to 0f, "Depth" to DEPTH_50),
         listOf(INTENSITY, c("Softness", 1), VIGNETTE, DEPTH)),
@@ -348,13 +349,26 @@ object Art {
         }
     }
 
+    /**
+     * The leak style the shaders get (lks). Plastic (Lissy 18 Dec) no longer offers a colour choice, and a saved
+     * choice (values[5]) is ignored: the photo's seed picks the colour family, 65% warm, 15% cool, 10% neutral,
+     * 10% mixed. The seed only changes after a shot (or when Plastic is chosen), so the viewfinder, the saved
+     * photo and the editor all show the same leak, and the Leaks slider changes only its strength.
+     * Every other Look gets values[5] exactly as before.
+     */
+    fun leakStyle(mode: ArtMode, v: FloatArray, seed: Float): Float {
+        if (mode != ArtMode.HOLGA) return v.getOrElse(5) { 0f }
+        val u = ((seed * 0.7548777f + 0.1f) % 1f + 1f) % 1f
+        return when { u < 0.65f -> 1f; u < 0.80f -> 2f; u < 0.90f -> 3f; else -> 4f }
+    }
+
     fun setUniforms(sh: RuntimeShader, mode: ArtMode, raw: FloatArray, x: Float, y: Float, w: Float, h: Float, seed: Float, m: FocusMask) {
         val v = eff(mode, raw)
         fun set(name: String, vararg f: Float) { runCatching { sh.setFloatUniform(name, f) } }
         set("org", x, y); set("res", w, h)
         set("amt", v.getOrElse(0) { 0f }); set("p1", v.getOrElse(1) { 0f })
         set("p2", v.getOrElse(2) { 0f }); set("p3", v.getOrElse(3) { 0f })
-        set("seed", seed); set("lks", v.getOrElse(5) { 0f }); set("p4", v.getOrElse(6) { 0f }); set("vgn", v.getOrElse(8) { 0f })
+        set("seed", seed); set("lks", leakStyle(mode, v, seed)); set("p4", v.getOrElse(6) { 0f }); set("vgn", v.getOrElse(8) { 0f })
         set("msk", m.cx, m.cy, m.angle, m.type.toFloat()); set("msz", m.size, m.feather, m.strength)
     }
 
