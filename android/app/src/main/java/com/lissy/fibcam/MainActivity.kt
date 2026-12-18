@@ -1083,6 +1083,9 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
      */
     private fun openPro(f: ProFeature, from: View?) {
         if (proSheet != null) return
+        // a Pro Look or guide is about to show: no screenshots or recordings of this window or the sheet until it's gone
+        val secure = f is ProFeature.Look || f is ProFeature.GuideOf
+        if (secure) Pro.protect(window, true)
         when (f) {
             is ProFeature.Look -> { previewLook = f.mode; previewValues = f.mode.defaults
                 overlay.squareGuide = f.mode == ArtMode.HOLGA; overlay.invalidate(); applyLiveArt() }
@@ -1091,9 +1094,11 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
             else -> {}
         }
         android.util.Log.i("CLPRO", "SHEET ${Pro.heading(f)}")
-        proSheet = UpgradeSheet(this, f) { unlocked ->
+        proSheet = UpgradeSheet(this, f, secure) { unlocked ->
             proSheet = null
             endPreview()
+            // protection lifts once the restored (free) picture has reached the screen, or at once after a purchase
+            if (secure) { if (unlocked) Pro.protect(window, false) else root.postDelayed({ if (proSheet == null) Pro.protect(window, false) }, 250) }
             android.util.Log.i("CLPRO", "SHEET closed unlocked=$unlocked look=${art.name} guide=${guide.name}")
             if (unlocked) when (f) {
                 is ProFeature.Look -> { selectLook(f.mode) }

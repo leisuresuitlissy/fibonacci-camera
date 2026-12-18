@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
  * Its height follows its content (capped, then it scrolls, so large text never hides an action).
  */
 object BottomSheet {
-    fun show(a: Activity, title: String, build: (LinearLayout, Dialog) -> Unit): Dialog {
+    fun show(a: Activity, title: String, secure: Boolean = false, build: (LinearLayout, Dialog) -> Unit): Dialog {
         val d = a.dp(1f)
         val dlg = Dialog(a)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -69,6 +69,8 @@ object BottomSheet {
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.28f)   // light scrim: the preview stays clear
             setWindowAnimations(android.R.style.Animation_InputMethod)
             WindowCompat.setDecorFitsSystemWindows(this, false)
+            // the sheet's surface runs down behind the navigation bar (its actions stay above it, see the insets below)
+            addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
             navigationBarColor = Color.TRANSPARENT
         }
         // keep the actions above the navigation bar however the window is laid out
@@ -76,6 +78,7 @@ object BottomSheet {
             val b = ins.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()).bottom
             v.setPadding(0, 0, 0, b); ins
         }
+        Pro.protect(dlg.window, secure)                        // the sheet's own window, before it is ever drawn
         dlg.show()
         return dlg
     }
@@ -129,7 +132,7 @@ object BottomSheet {
  * the padlock): eyebrow, "Unlock <feature>", what Pro includes, Go Pro, the renewal line, Restore purchase.
  * [closed] runs once, whichever way it closes: true after a purchase or restore made Pro active.
  */
-class UpgradeSheet(private val a: Activity, private val feature: ProFeature, private val closed: (Boolean) -> Unit) {
+class UpgradeSheet(private val a: Activity, private val feature: ProFeature, private val secure: Boolean = false, private val closed: (Boolean) -> Unit) {
     private var unlocked = false
     private lateinit var dlg: Dialog
     private lateinit var error: LinearLayout
@@ -143,7 +146,7 @@ class UpgradeSheet(private val a: Activity, private val feature: ProFeature, pri
 
     fun show(): UpgradeSheet {
         val heading = Pro.heading(feature)
-        dlg = BottomSheet.show(a, heading) { box, _ ->
+        dlg = BottomSheet.show(a, heading, secure) { box, _ ->
             val eyebrow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             eyebrow.addView(ImageView(a).apply { setImageResource(R.drawable.ic_crown); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(px(18f), px(18f)))
             eyebrow.addView(label("CROOKED LIGHT PRO", 12f, T.AMBER, T.semibold).apply { letterSpacing = 0.08f }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(8f) })

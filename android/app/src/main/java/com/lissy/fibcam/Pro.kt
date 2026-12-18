@@ -38,6 +38,8 @@ interface EntitlementProvider {
     fun removeListener(l: () -> Unit)
     /** Hidden test controls, QA build only; null everywhere else (the version number then does nothing). */
     val testTools: ((Activity) -> Unit)? get() = null
+    /** QA build only: Settings > About > version x7 > "Allow premium preview screenshots" (off by default). Always false in release. */
+    val allowPreviewScreenshots: Boolean get() = false
     /** CI only (QA build): `-e fibEntitlement PRO|FREE` sets the simulated entitlement before a test. Ignored elsewhere. */
     fun testHook(value: String) {}
 }
@@ -82,6 +84,17 @@ object Pro {
 
     fun lookFeature(m: ArtMode) = ProFeature.Look(m, Catalog.looks.firstOrNull { it.first == m }?.second ?: m.label)
     fun guideFeature(g: Guide) = ProFeature.GuideOf(g, Catalog.guides.firstOrNull { it.first == g }?.second ?: g.label)
+
+    /**
+     * Screenshot and screen-recording protection while a Free user previews a Pro feature (Lissy, 18 Dec):
+     * Android's own FLAG_SECURE on [w], so the system shows its native restriction. Off again everywhere else.
+     * The QA build's hidden "Allow premium preview screenshots" lets previews be captured.
+     */
+    fun protect(w: android.view.Window?, on: Boolean) {
+        if (w == null) return
+        if (on && !source.allowPreviewScreenshots) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
 
     /** The sheet's heading: "Unlock Tilt shift", "Unlock Double Exposure", "Unlock Crooked Light Pro". */
     fun heading(f: ProFeature) = "Unlock ${f.name}"

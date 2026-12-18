@@ -39,6 +39,7 @@ private class SimulatedEntitlements(private val ctx: Context) : EntitlementProvi
     private val expired get() = prefs.getBoolean("expired", false)
     override val priceLabel get() = Pro.PLACEHOLDER_PRICE
     override val renewalLabel get() = Pro.PLACEHOLDER_RENEWAL
+    override val allowPreviewScreenshots get() = prefs.getBoolean("allowPreviewScreenshots", false)
 
     private fun set(active: Entitlement, owned: Boolean = this.owned, expired: Boolean = this.expired) {
         val changed = active != entitlement
@@ -137,6 +138,13 @@ private class SimulatedEntitlements(private val ctx: Context) : EntitlementProvi
                 p.edit().apply { for (k in p.all.keys) if (k.startsWith("fm:")) remove(k) }.apply()
                 toast(a, "QA: freemium test state reset (Free, first run)")
             }
+            // QA only: let Pro previews be captured (design reviews, marketing); off by default
+            box.addView(View(a).apply { setBackgroundColor(T.alpha(Color.WHITE, 0.12f)) }, LinearLayout.LayoutParams(-1, px(1f)))
+            val shots = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = px(52f) }
+            shots.addView(text(a, "Allow premium preview screenshots", 15f, T.IVORY, T.regular), LinearLayout.LayoutParams(0, -2, 1f))
+            shots.addView(SwitchView(a).apply { checked = allowPreviewScreenshots; contentDescription = "Allow premium preview screenshots"
+                onToggle = { v -> prefs.edit().putBoolean("allowPreviewScreenshots", v).apply(); toast(a, if (v) "QA: premium previews can be captured" else "QA: premium previews protected") } })
+            box.addView(shots, LinearLayout.LayoutParams(-1, -2))
             box.addView(View(a).apply { setBackgroundColor(T.alpha(Color.WHITE, 0.12f)) }, LinearLayout.LayoutParams(-1, px(1f)))
             paint()
         }

@@ -638,15 +638,18 @@ class CropActivity : ComponentActivity() {
      */
     private fun openPro(f: ProFeature, from: View?) {
         if (proSheet != null) return
+        val secure = f is ProFeature.Look || f is ProFeature.GuideOf
+        if (secure) Pro.protect(window, true)             // before the preview is drawn
         when (f) {
             is ProFeature.Look -> crop.recipe = crop.pinTilt(recipe.copy(mode = f.mode, values = f.mode.defaults, follow = false))
             is ProFeature.GuideOf -> crop.previewGuide = f.guide
             else -> {}
         }
         crop.invalidate()
-        proSheet = UpgradeSheet(this, f) { unlocked ->
+        proSheet = UpgradeSheet(this, f, secure) { unlocked ->
             proSheet = null
             crop.previewGuide = null; crop.recipe = recipe; crop.invalidate()
+            if (secure) { if (unlocked) Pro.protect(window, false) else crop.postDelayed({ if (proSheet == null) Pro.protect(window, false) }, 250) }
             if (unlocked) when (f) {
                 is ProFeature.Look -> selectLook(f.mode)
                 is ProFeature.GuideOf -> chooseGuide(f.guide)
