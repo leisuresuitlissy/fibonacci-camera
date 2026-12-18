@@ -129,9 +129,9 @@ class CropView(ctx: Context) : View(ctx) {
     }
     /** The anchor Follow guide is using, marked as in the viewfinder; -1 for none. */
     var selectedAnchor = -1
+        set(v) { field = v; invalidate() }
     /** A Pro guide drawn while the upgrade sheet is up (Free); [guide] and everything it drives stay as they are. */
     var previewGuide: Guide? = null
-        set(v) { field = v; invalidate() }
         set(v) { field = v; invalidate() }
     private var downX = 0f; private var downY = 0f; private var downT = 0L; private var multi = false
     private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
