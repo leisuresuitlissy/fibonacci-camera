@@ -282,8 +282,9 @@ half4 main(float2 p) {
         leak = lc * p3 * (0.55 + 0.45 * a);
     }
     // Holga saves a square. Outside it the viewfinder keeps the picture, a little dimmer, rather than going
-    // black, so the controls over the top and bottom of the viewfinder still sit on the picture.
-    float3 fx = clamp(c, 0.0, 1.0) * mix(0.72, 1.0, inside);
+    // black, so the controls over the top and bottom of the viewfinder still sit on the picture. Saved photos are
+    // cropped to the square (Art.finish), so this never reaches a photo.
+    float3 fx = clamp(c, 0.0, 1.0) * mix(0.55, 1.0, inside);   // Lissy 18 Dec: outside a little darker (was 0.72)
     float4 res4 = vignette(p, float4(mix(o.rgb, fx, a), o.a));
     // the leak fades in with Intensity the way the Vignette does, and isn't darkened by it
     return half4(float4(screen(res4.rgb, leak * min(1.0, amt * 2.0)), res4.a));
