@@ -1174,8 +1174,17 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun syncPro() {
         for ((m, t) in lookTiles) markTile(t, Catalog.looks.first { it.first == m }.second, "look", Pro.locked(m))
         for ((g, t) in composeTiles) markTile(t, Catalog.guides.first { it.first == g }.second, "guide", Pro.locked(g))
-        doubleIcon.foreground = if (Pro.doubleLocked) android.graphics.drawable.InsetDrawable(
-            ContextCompat.getDrawable(this, R.drawable.ic_crown)!!.mutate(), dpi(12f), 0, 0, dpi(12f)) else null   // 12dp crown, icon's top right
+        // Lissy 18 Dec: the Pro Looks' treatment on the button itself: 25% black over it, and the same badge as the
+        // tiles (20dp dark circle, 14dp crown) 3dp in from its top right; the label makes room for the badge
+        val locked = Pro.doubleLocked
+        doubleBtn.foreground = if (locked) android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
+            rounded(T.alpha(Color.BLACK, 0.25f), null, 17f),
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(T.alpha(Color.BLACK, 0.55f)) },
+            ContextCompat.getDrawable(this, R.drawable.ic_crown)!!.mutate())).apply {
+                setLayerSize(1, dpi(20f), dpi(20f)); setLayerGravity(1, Gravity.TOP or Gravity.END); setLayerInsetTop(1, dpi(3f)); setLayerInsetEnd(1, dpi(3f))
+                setLayerSize(2, dpi(14f), dpi(14f)); setLayerGravity(2, Gravity.TOP or Gravity.END); setLayerInsetTop(2, dpi(6f)); setLayerInsetEnd(2, dpi(6f))
+            } else null
+        doubleBtn.setPadding(dpi(5f), 0, if (locked) dpi(28f) else dpi(12f), 0)
     }
 
     private fun markTile(t: TileView, name: String, kind: String, locked: Boolean) {
