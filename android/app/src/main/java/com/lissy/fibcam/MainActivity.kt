@@ -1179,17 +1179,17 @@ class MainActivity : ComponentActivity(), OverlayView.Listener, SensorEventListe
     private fun syncPro() {
         for ((m, t) in lookTiles) markTile(t, Catalog.looks.first { it.first == m }.second, "look", Pro.locked(m))
         for ((g, t) in composeTiles) markTile(t, Catalog.guides.first { it.first == g }.second, "guide", Pro.locked(g))
-        // Lissy 18 Dec: the Pro Looks' treatment on the button itself: 25% black over it, and the same badge as the
-        // tiles (20dp dark circle, 14dp crown) 3dp from its top, 5dp from its right (Lissy: the pill's round end made 3dp look tight); the label makes room for the badge
+        // Lissy 19 Dec: while Free the button sits under 40% black (reads less tappable); a 20dp solid black circle with
+        // the 14dp Amber crown, centred vertically, 7dp in from the right end; the label makes room for it
         val locked = Pro.doubleLocked
         doubleBtn.foreground = if (locked) android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
-            rounded(T.alpha(Color.BLACK, 0.25f), null, 17f),
-            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(T.alpha(Color.BLACK, 0.55f)) },
+            rounded(T.alpha(Color.BLACK, 0.40f), null, 17f),
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.BLACK) },
             ContextCompat.getDrawable(this, R.drawable.ic_crown)!!.mutate())).apply {
-                setLayerSize(1, dpi(20f), dpi(20f)); setLayerGravity(1, Gravity.TOP or Gravity.END); setLayerInsetTop(1, dpi(3f)); setLayerInsetEnd(1, dpi(5f))
-                setLayerSize(2, dpi(14f), dpi(14f)); setLayerGravity(2, Gravity.TOP or Gravity.END); setLayerInsetTop(2, dpi(6f)); setLayerInsetEnd(2, dpi(8f))
+                setLayerSize(1, dpi(20f), dpi(20f)); setLayerGravity(1, Gravity.CENTER_VERTICAL or Gravity.END); setLayerInsetEnd(1, dpi(7f))
+                setLayerSize(2, dpi(14f), dpi(14f)); setLayerGravity(2, Gravity.CENTER_VERTICAL or Gravity.END); setLayerInsetEnd(2, dpi(10f))
             } else null
-        doubleBtn.setPadding(dpi(5f), 0, if (locked) dpi(30f) else dpi(12f), 0)
+        doubleBtn.setPadding(dpi(5f), 0, if (locked) dpi(34f) else dpi(12f), 0)
     }
 
     private fun markTile(t: TileView, name: String, kind: String, locked: Boolean) {
