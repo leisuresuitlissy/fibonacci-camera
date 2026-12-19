@@ -15,6 +15,11 @@ import com.lissy.fibcam.ArtShaders
  *  - Grainy Film: Saturation 0 is true black and white at normal intensity: the untreated side of the Intensity
  *    blend is drained of colour too, so the original's colour can no longer leak back in.
  *
+ *  - Depth softening (19 Dec, microcontrast audit): every Look but Tilt Shift and Plastic reads its Depth blur (and
+ *    Pinhole its softness) from the mip levels, no per-pixel speckle; Infrared, Redscale and Solarised's detail steps
+ *    use the same smooth blur and stay out of the Depth-softened area; Redscale and Solarised blend from the softened
+ *    picture. See [depth].
+ *
  * Each swap fails loudly if the shared source it edits ever changes shape.
  */
 object GlTune {
@@ -49,14 +54,63 @@ object GlTune {
 
     /** A Look's AGSL source with GL's fixes (the GL path ports this, see [GlLooks.render]). */
     fun look(mode: ArtMode, src: String): String = when (mode) {
-        ArtMode.DREAM_LENS -> dream(src)
-        ArtMode.GRAINY_FILM -> swap(src, GRAINY_OLD, GRAINY_NEW)
+        ArtMode.OFF, ArtMode.TILT_SHIFT -> src
         ArtMode.HOLGA -> plastic(src)
-        else -> src
+        ArtMode.DREAM_LENS -> dream(depth(src))
+        ArtMode.GRAINY_FILM -> swap(depth(src), GRAINY_OLD, GRAINY_NEW)
+        ArtMode.PINHOLE -> swap(depth(src), PINHOLE_BLUR_OLD, PINHOLE_BLUR_NEW)
+        ArtMode.INFRARED -> swap(depth(src), IR_DETAIL_OLD, IR_DETAIL_NEW)
+        ArtMode.REDSCALE -> redscale(depth(src))
+        ArtMode.SOLARISED -> solarised(depth(src))
+        else -> depth(src)
     }
 
     /** Looks whose GL source reads the picture's mip levels (the input texture must be mip-mapped). */
-    fun needsMips(mode: ArtMode) = mode == ArtMode.TILT_SHIFT || mode == ArtMode.DREAM_LENS || mode == ArtMode.HOLGA
+    fun needsMips(mode: ArtMode) = mode != ArtMode.OFF
+
+    /**
+     * Depth softening (Lissy 19 Dec, microcontrast audit, fix A): every Look's Depth blur (focusAt) used a 25-tap disc
+     * turned at random per pixel, read from the full-size picture. At viewfinder size its radius is ~8 px and the
+     * leftover noise is small; on a 12 MP photo it reaches ~22 px and the noise is 30-40% of real fine detail (grass,
+     * leaves), a gritty speckle seen only in saved photos. GL reads the same disc from a mip level matched to the
+     * radius ([MIP_DISC], as Plastic and Dream Lens already do): same size and shape of blur, no speckle, viewfinder
+     * and saved photo alike. Inside the sharp area (radius under 0.6 px) nothing changes. Not Tilt Shift or Plastic.
+     */
+    private fun depth(src: String): String {
+        val s = swap(src, FOCUS_OLD, FOCUS_NEW)
+        return swap(s, FOCUS_FN, MIP_DISC + FOCUS_FN)
+    }
+    private const val FOCUS_FN = "float3 focusAt(float2 p, float3 c) {"
+    private const val FOCUS_OLD = "    return r < 0.6 ? c : blurAt(p, r);"
+    private const val FOCUS_NEW = "    return r < 0.6 ? c : mipDisc(p, r, 0.0);"
+
+    // Pinhole's softness and Depth share one blur (fix A): the same smooth mip disc.
+    private const val PINHOLE_BLUR_OLD = "    float3 c = rr < 0.6 ? o.rgb : blurAt(p, rr);"
+    private const val PINHOLE_BLUR_NEW = "    float3 c = rr < 0.6 ? o.rgb : mipDisc(p, rr, 0.0);"
+
+    /**
+     * Fix B: Infrared, Redscale and Solarised put fine detail back after their tone curves (picture minus a blur of
+     * it). That blur was the jittered disc, so its noise was amplified into the picture, and it read the sharp
+     * original, so crisp texture came back inside the Depth-softened area. Same radius and amount, now the smooth mip
+     * disc, and faded out where Depth softens ([DEPTH_KEEP]: 1 in the sharp area, 0 where Depth is full).
+     */
+    private const val DEPTH_KEEP = "(msz.z > 0.001 ? 1.0 - maskSoft(p) : 1.0)"
+    private const val IR_DETAIL_OLD = "    float det = l - luma(blurAt(p, min(res.x, res.y) * 0.006));"
+    private const val IR_DETAIL_NEW = "    float det = (l - luma(mipDisc(p, min(res.x, res.y) * 0.006, 0.0))) * $DEPTH_KEEP;"
+
+    /** Redscale: fix B (detail) and fix C (the Intensity blend's untreated side is the Depth-softened picture). */
+    private fun redscale(src: String): String {
+        var s = swap(src, "    float3 bl = blurAt(p, min(res.x, res.y) * 0.004);", "    float3 bl = mipDisc(p, min(res.x, res.y) * 0.004, 0.0);")
+        s = swap(s, "    r += det * 0.6 * smoothstep(0.45, 0.9, L);", "    r += det * 0.6 * smoothstep(0.45, 0.9, L) * $DEPTH_KEEP;")
+        return swap(s, "float4(mix(o.rgb, clamp(r, 0.0, 1.0), a), o.a)", "float4(mix(c, clamp(r, 0.0, 1.0), a), o.a)")
+    }
+
+    /** Solarised: fix B (detail through the fold) and fix C (the untreated side is the Depth-softened picture). */
+    private fun solarised(src: String): String {
+        var s = swap(src, "    float lb = luma(blurAt(p, min(res.x, res.y) * 0.003));", "    float lb = luma(mipDisc(p, min(res.x, res.y) * 0.003, 0.0));")
+        s = swap(s, "    y += (l - lb) * (0.7 + 0.8 * p1) * fold;", "    y += (l - lb) * (0.7 + 0.8 * p1) * fold * $DEPTH_KEEP;")
+        return swap(s, "    float3 base = mix(o.rgb, float3(luma(o.rgb)), smoothstep(0.0, 0.7, a));", "    float3 base = mix(c, float3(luma(c)), smoothstep(0.0, 0.7, a));")
+    }
 
     private fun swap(src: String, a: String, b: String): String {
         require(a in src) { "Look source changed: $a" }
@@ -105,7 +159,8 @@ object GlTune {
         require(DREAM_BODY.containsMatchIn(src)) { "Dream Lens changed shape" }
         val main = "half4 main(float2 p) {"
         require(src.indexOf(main) == src.lastIndexOf(main)) { "Dream Lens: more than one main" }
-        return swap(DREAM_BODY.replace(src) { DREAM_NEW }, main, MIP_DISC + main)
+        val s = DREAM_BODY.replace(src) { DREAM_NEW }
+        return if ("vec3 mipDisc(" in s) s else swap(s, main, MIP_DISC + main)   // already added with the Depth fix
     }
 
     private val DREAM_NEW = """// Intensity: 0 untreated, clearly diffused by 50%, the full glow at 100%

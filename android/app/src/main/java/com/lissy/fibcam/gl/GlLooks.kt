@@ -66,7 +66,7 @@ class GlLooks {
             ArtMode.TILT_SHIFT -> tilt(raw, seed, m, src, f)
             else -> {
                 val out = target("out", w, h)
-                if (GlTune.needsMips(mode)) {   // Dream Lens reads wide, smooth glows from the mip levels
+                if (GlTune.needsMips(mode)) {   // mip-read blurs (Depth, Dream Lens glow, Plastic)
                     check(src.mips) { "${mode.name} needs a mip-mapped source" }
                     GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, src.tex); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
                 }
